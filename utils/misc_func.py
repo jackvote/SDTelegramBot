@@ -57,29 +57,24 @@ async def send_menu(message, user_id, text="📖 Меню генерации"):
 async def generate_image(tg_id: int, last_prompt, seed, init_b64=None, denoise=None, size=None):
     db_result = await db_service.db_get_sd_settings(tg_id)
     batch_count = db_result[9]
-    batch_count = db_result[9]
     batch_size = 1
     if use_batch_size_2 and batch_count % 2 == 0:
         batch_size = 2
         batch_count //= 2
+    m = re.search(r'(\d+)x(\d+)', db_result[7])
     params = {
         "prompt": last_prompt,
         "negative_prompt": db_result[4],
         "styles": db_result[2].split('&'),
         "cfg_scale": db_result[8],
         "steps": db_result[6],
-        "width": int(db_result[7].split('x')[0]),
-        "height": int(db_result[7].split('x')[1]),
+        "width": int(m.group(1)),
+        "height": int(m.group(2)),
         "sampler_name": db_result[5],
         "n_iter": batch_count,
         "batch_size": batch_size,
         "save_images": 'true' if save_files else 'false',
         "seed": seed,
-        "enable_hr": 1 if sd_config.bit_on(int(db_result[10] or 0), sd_config.BIT_HD) else 0,
-        "hr_upscaler": db_result[11],
-        "hr_second_pass_steps": db_result[12],
-        "denoising_strength": db_result[13],
-        "hr_scale": db_result[14],
     }
     endpoint = "txt2img"
     if init_b64:
@@ -88,6 +83,13 @@ async def generate_image(tg_id: int, last_prompt, seed, init_b64=None, denoise=N
         params["denoising_strength"] = denoise
         params["width"], params["height"] = size
         params["resize_mode"] = 0
+    else:
+        mask = int(db_result[10] or 0)
+        params["enable_hr"] = 1 if sd_config.bit_on(mask, sd_config.BIT_HD) else 0
+        params["hr_upscaler"] = db_result[11]
+        params["hr_second_pass_steps"] = db_result[12]
+        params["denoising_strength"] = db_result[13]
+        params["hr_scale"] = db_result[14]
     if save_files:
         key = "outdir_img2img_samples" if init_b64 else "outdir_txt2img_samples"
         folder = output_folder_img2img if init_b64 else output_folder
@@ -104,7 +106,6 @@ async def generate_image(tg_id: int, last_prompt, seed, init_b64=None, denoise=N
             else:
                 args.append({"ad_model": "None"})
         params["alwayson_scripts"] = {"ADetailer": {"args": args}}
-        
     logging.info(f"[SD] Передан в SD ({endpoint}): user={tg_id}, {params['width']}x{params['height']}, "
                  f"steps={params['steps']}, n_iter={params['n_iter']}, batch={params['batch_size']}")
     response = api_service.post_request_sd_api(endpoint, params)
@@ -280,10 +281,9 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
         seed, prompt, denoise, prefix = await message_parse(last_prompt, img2img=img2img)
         weights, prompt_clean = parse_lora_weights(prompt)
 
-        # Проверка наличия расширения при обнаружении синтаксиса DP
         if has_dynamic_prompt_syntax(prompt_clean) and not api_service.dynamic_prompts_available():
             logging.info("[dynamic_prompts] Запрос к Dynamic prompts, а расширение не установлено.")
-        
+
         if img2img:
             denoise = denoise if denoise is not None else img2img_denoising_strength
             size = img2img_func.round_size(source['width'], source['height'])
@@ -303,40 +303,45 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
         thread_generate_image.join()
     finally:
         sd_lock.release()
+
     style = await db_service.db_get_sd_setting(user_id, 'sd_style')
-    caption = f"<b>Positive prompt:</b>\n<code>{prompt_clean}</code>\n" \
+    steps = db_result[6]
+    if img2img:
+        w, h = size
+        size_str = f"{w}x{h}"
+    else:
+        size_str = db_result[7]
+    caption = f"<b>Positive prompt:</b>\n<code>{prompt_clean}</code>\n\n" \
               f"<b>Model: </b><i>{sd_model}</i>\n" \
-              f"<b>Sampler: </b><i>{sd_sampler}</i>"
+              f"<b>Sampler: </b><i>{sd_sampler} ({steps} steps)</i>"
     if style != '':
         caption += f"\n<b>Styles: </b><i>{style.replace('&', ', ')}</i>"
     if lora != '':
         caption += f"\n<b>LoRa: </b><i>{build_lora_caption(lora, weights)}</i>"
+    caption += f"\n<b>Size: </b><i>{size_str}</i>  <b>CFG Scale: </b><i>{db_result[8]}</i>"
     mask = int(db_result[10] or 0)
+    if not img2img and sd_config.bit_on(mask, sd_config.BIT_HD):
+        caption += f"\n<b>Upscaler: </b><i>{db_result[11]} ({db_result[12]} steps)</i>"
+        caption += f"\n<b>Upscale by: </b><i>{db_result[14]}</i>  <b>Denoising strength: </b><i>{db_result[13]}</i>"
     if sd_config.bit_on(mask, sd_config.BIT_AD):
         model_bits = sd_config.ad_model_bits(mask)
         if model_bits:
             model_names = [sd_config.ad_menu[i][0] for i in model_bits]
             caption += f"\n<b>ADetailer:</b> {', '.join(model_names)}"
+
     if results and isinstance(results[0], dict) and "images" in results[0] and "error" not in results[0]:
         logging.info(f"[gen] Завершено успешно. Отправка {len(results[0]['images'])} изображений: user={user_id}")
-
         base_seed = api_service.get_image_seed(results[0]['images'][0])
         if img2img:
-            first_bytes = base64.b64decode(results[0]['images'][0].split(",", 1)[0])
-            dims = img2img_func.parse_image_size(first_bytes)
-            rw, rh = dims if dims else size
-            caption += (f"\n<b>Режим: </b><i>img2img</i>  <b>Размер: </b><i>{rw}x{rh}</i>"
-                        f"\n<b>Denoise: </b><i>{denoise:g}</i>")
-        # В базу — промпт как введён (с префиксом denoise и тегом весов), чтобы Повторить воспроизвёл всё
+            caption += (f"\n<b>Режим: </b><i>img2img</i>"
+                        f"\n<b>Denoising strength: </b><i>{denoise:g}</i>")
         await db_service.db_set_last_prompt(user_id, f"{prefix}{base_seed}&{prompt}")
         if not img2img:
             img2img_func.clear_source(user_id)
-
         try:
             await message.bot.delete_message(chat_id=chat_id, message_id=message_id)
         except Exception:
             pass
-
         delivered = False
         for attempt in range(3):
             try:
@@ -344,7 +349,6 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
                     caption_full = caption + f"\n<b>Base seed: </b><code>{base_seed}</code>"
                     media = types.MediaGroup()
                     for idx, i in enumerate(results[0]['images'], start=1):
-                        # Пересоздаем BytesIO для каждой попытки!
                         image = types.InputFile(io.BytesIO(base64.b64decode(i.split(",", 1)[0])))
                         if idx == 1:
                             media.attach_photo(image, caption=caption_full)
@@ -388,7 +392,6 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
             err_text += "\nПохоже, не хватило видеопамяти. Загрузите изображение заново и выберите меньший размер."
         await send_menu(message, user_id, text=err_text)
         await admin_notify(dp, msg="[ERROR] Ошибка генерации фото\n Ошибка в функции send_photo " + str(results))
-
 async def restarting_sd(message):
     await message.message.edit_text("⛔️ SD не отвечает...\n🔃 Перезапускаю SD!",
                                     reply_markup=inline_menu.main_menu)

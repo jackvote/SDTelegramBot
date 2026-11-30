@@ -61,7 +61,6 @@ async def entered_prompt_handler(message: types.Message):
         await asyncio.sleep(2)
         await send_photo(message, uid, prompt, response_list)
 
-
 async def _repeat(callback, with_seed):
     uid = callback.from_user.id
     stored = await db_service.db_get_sd_setting(uid, 'sd_last_prompt') or ""
@@ -86,11 +85,9 @@ async def _repeat(callback, with_seed):
     else:
         await callback.message.answer("✏️ Введите Prompt", reply_markup=main_menu)
 
-
 @dp.callback_query_handler(state=SDStates.enter_prompt, text='repeat')
 async def repeat_handler(callback: types.CallbackQuery):
     await _repeat(callback, with_seed=False)
-
 
 @dp.callback_query_handler(state=SDStates.enter_prompt, text='repeat_with_seed')
 async def repeat_with_seed_handler(callback: types.CallbackQuery):
@@ -198,7 +195,13 @@ async def _selection_action(callback, state, cut, db_field, factory, labels):
     uid = callback.from_user.id
 
     if action == "confirm":
-        await callback.message.edit_text(f"📝 {labels['many']} установлены", reply_markup=main_menu)
+        value = await db_service.db_get_sd_setting(uid, db_field)
+        if value:
+            listing = ', '.join(sorted(value.split('&'), key=str.lower))
+            text = f"📝 {labels['many']} установлены:\n{listing}"
+        else:
+            text = f"📝 {labels['many']} не выбраны"
+        await callback.message.edit_text(text, reply_markup=main_menu)
         await SDStates.enter_prompt.set()
     elif action == "disable_all":
         await db_service.db_set_sd_settings(uid, db_field, "")

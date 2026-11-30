@@ -8,6 +8,7 @@ SDTelegramBot
 
 import asyncio
 import time
+import logging
 
 from aiogram import types
 from aiogram.dispatcher import FSMContext
@@ -195,7 +196,8 @@ async def change_wh_handler(callback: types.CallbackQuery, state: FSMContext):
     state_data = await state.get_data()
     current_model_page = state_data.get('current_page')
     num_pages = state_data.get('num_pages')
-    action = callback.data[6:]
+    action = callback.data[3:]          # префикс "wh_" = 3 символа
+    logging.info(f"[wh] callback={callback.data!r} -> action={action!r}")
 
     if action == "prev_page":
         if current_model_page > 0:
