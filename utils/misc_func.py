@@ -181,6 +181,18 @@ def build_lora_caption(lora, weights=None):
         parts.append(f"{n}:{w:g}" if w != lora_default_weight else n)
     return ', '.join(parts)
 
+def _strip_tags(s: str) -> str:
+    return re.sub(r'<[^>]+>', '', s)
+
+async def _send_prompt_message(message, prompt_clean):
+    """Промпт отдельным сообщением; длинные режем на куски."""
+    if len(prompt_clean) <= 3500:
+        await message.answer(f"<b>Positive prompt:</b>\n<code>{prompt_clean}</code>")
+        return
+    await message.answer("<b>Positive prompt:</b>")
+    for i in range(0, len(prompt_clean), 3500):
+        await message.answer(f"<code>{prompt_clean[i:i + 3500]}</code>")
+
 def parse_lora_weights(prompt):
     """Первый тег <lora:0.2::-0,9> задаёт веса по позициям выбранных LoRa.
     Нативные теги <lora:Имя:вес> не трогаются. Мусор внутри тега -> тег как текст."""
@@ -311,30 +323,29 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
         size_str = f"{w}x{h}"
     else:
         size_str = db_result[7]
-    caption = f"<b>Positive prompt:</b>\n<code>{prompt_clean}</code>\n\n" \
-              f"<b>Model: </b><i>{sd_model}</i>\n" \
-              f"<b>Sampler: </b><i>{sd_sampler} ({steps} steps)</i>"
+    tech = f"<b>Model: </b><i>{sd_model}</i>\n" \
+           f"<b>Sampler: </b><i>{sd_sampler} ({steps} steps)</i>"
     if style != '':
-        caption += f"\n<b>Styles: </b><i>{style.replace('&', ', ')}</i>"
+        tech += f"\n<b>Styles: </b><i>{style.replace('&', ', ')}</i>"
     if lora != '':
-        caption += f"\n<b>LoRa: </b><i>{build_lora_caption(lora, weights)}</i>"
-    caption += f"\n<b>Size: </b><i>{size_str}</i>  <b>CFG Scale: </b><i>{db_result[8]}</i>"
+        tech += f"\n<b>LoRa: </b><i>{build_lora_caption(lora, weights)}</i>"
+    tech += f"\n<b>Size: </b><i>{size_str}</i>  <b>CFG Scale: </b><i>{db_result[8]}</i>"
     mask = int(db_result[10] or 0)
     if not img2img and sd_config.bit_on(mask, sd_config.BIT_HD):
-        caption += f"\n<b>Upscaler: </b><i>{db_result[11]} ({db_result[12]} steps)</i>"
-        caption += f"\n<b>Upscale by: </b><i>{db_result[14]}</i>  <b>Denoising strength: </b><i>{db_result[13]}</i>"
+        tech += f"\n<b>Upscaler: </b><i>{db_result[11]} ({db_result[12]} steps)</i>"
+        tech += f"\n<b>Upscale by: </b><i>{db_result[14]}</i>  <b>Denoising strength: </b><i>{db_result[13]}</i>"
     if sd_config.bit_on(mask, sd_config.BIT_AD):
         model_bits = sd_config.ad_model_bits(mask)
         if model_bits:
             model_names = [sd_config.ad_menu[i][0] for i in model_bits]
-            caption += f"\n<b>ADetailer:</b> {', '.join(model_names)}"
+            tech += f"\n<b>ADetailer:</b> {', '.join(model_names)}"
+    if img2img:
+        tech += (f"\n<b>Режим: </b><i>img2img</i>"
+                 f"\n<b>Denoising strength: </b><i>{denoise:g}</i>")
 
     if results and isinstance(results[0], dict) and "images" in results[0] and "error" not in results[0]:
         logging.info(f"[gen] Завершено успешно. Отправка {len(results[0]['images'])} изображений: user={user_id}")
         base_seed = api_service.get_image_seed(results[0]['images'][0])
-        if img2img:
-            caption += (f"\n<b>Режим: </b><i>img2img</i>"
-                        f"\n<b>Denoising strength: </b><i>{denoise:g}</i>")
         await db_service.db_set_last_prompt(user_id, f"{prefix}{base_seed}&{prompt}")
         if not img2img:
             img2img_func.clear_source(user_id)
@@ -342,19 +353,39 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
             await message.bot.delete_message(chat_id=chat_id, message_id=message_id)
         except Exception:
             pass
+
+        # Лимит caption фото/альбома — 1024 символа. Если промпт не влезает —
+        # в caption заглушка, промпт отдельным сообщением.
+        seed_line = f"\n<b>Base seed: </b><code>{base_seed}</code>"
+        full_caption = f"<b>Positive prompt:</b>\n<code>{prompt_clean}</code>\n\n" + tech
+        if len(_strip_tags(full_caption)) + len(_strip_tags(seed_line)) <= 1024:
+            caption = full_caption
+            prompt_separate = False
+        else:
+            caption = "<b>Positive prompt:</b> в следующем сообщении\n\n" + tech
+            prompt_separate = True
+
         delivered = False
+        last_err = None
         for attempt in range(3):
             try:
                 if len(results[0]['images']) > 1:
-                    caption_full = caption + f"\n<b>Base seed: </b><code>{base_seed}</code>"
+                    caption_full = caption + seed_line
+                    payloads = [base64.b64decode(i.split(",", 1)[0]) for i in results[0]['images']]
                     media = types.MediaGroup()
-                    for idx, i in enumerate(results[0]['images'], start=1):
-                        image = types.InputFile(io.BytesIO(base64.b64decode(i.split(",", 1)[0])))
-                        if idx == 1:
+                    for idx, payload in enumerate(payloads):
+                        logging.info(f"[gen] image {idx + 1}/{len(payloads)}: {len(payload)} bytes")
+                        image = types.InputFile(io.BytesIO(payload))
+                        if idx == 0:
                             media.attach_photo(image, caption=caption_full)
                         else:
                             media.attach_photo(image)
-                    await message.answer_media_group(media=media)
+                    sent = await message.answer_media_group(media=media)
+                    logging.info(f"[gen] альбом: отправлено {len(payloads)}, Telegram принял {len(sent)}")
+                    if len(sent) < len(payloads):
+                        logging.warning(f"[gen] альбом потерял {len(payloads) - len(sent)} фото, досылаю отдельно")
+                        for payload in payloads[len(sent):]:
+                            await message.answer_photo(types.InputFile(io.BytesIO(payload)))
                 else:
                     i = results[0]['images'][0]
                     caption_full = caption + f"\n<b>Seed:</b> <code>{base_seed}</code>"
@@ -367,9 +398,12 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
                 delivered = True
                 break
             except Exception as err:
+                last_err = err
                 logging.warning(f"[gen] Отправка фото не прошла (попытка {attempt + 1}/3): {err}")
                 await asyncio.sleep(2)
         if delivered:
+            if prompt_separate:
+                await _send_prompt_message(message, prompt_clean)
             if has_dynamic_prompt_syntax(prompt_clean):
                 try:
                     await _send_dynamic_variants(message, prompt_clean, results[0]['images'])
@@ -377,10 +411,10 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
                     logging.warning(f"[dynamic_prompts] не удалось отправить варианты: {e}")
             await send_menu(message, user_id)
         else:
-            logging.error(f"[gen] Не удалось отправить фото после 3 попыток: user={user_id}")
+            logging.error(f"[gen] Не удалось отправить фото после 3 попыток: user={user_id}, причина={last_err}")
             await message.answer("Ошибка отправки фото, информация об ошибке уже передана администраторам",
                                  reply_markup=inline_menu.main_menu)
-            await admin_notify(dp, msg="[ERROR] Ошибка отправки фото\n" + str(results)[:200])
+            await admin_notify(dp, msg=f"[ERROR] Ошибка отправки фото\nПричина: {last_err}\n" + str(results)[:200])
     else:
         logging.error(f"[gen] Ошибка генерации: user={user_id}, ответ SD={str(results)[:200]}")
         try:
@@ -392,6 +426,7 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
             err_text += "\nПохоже, не хватило видеопамяти. Загрузите изображение заново и выберите меньший размер."
         await send_menu(message, user_id, text=err_text)
         await admin_notify(dp, msg="[ERROR] Ошибка генерации фото\n Ошибка в функции send_photo " + str(results))
+
 async def restarting_sd(message):
     await message.message.edit_text("⛔️ SD не отвечает...\n🔃 Перезапускаю SD!",
                                     reply_markup=inline_menu.main_menu)
