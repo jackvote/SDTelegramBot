@@ -20,10 +20,8 @@ from utils.img2img_func import Img2ImgStates
 from utils.db_services import db_service
 from utils.misc_func import clear_old_menu, send_menu, send_photo, generation_busy, message_parse
 
-
 def _is_forwarded(message):
     return bool(message.forward_from or message.forward_from_chat or message.forward_date)
-
 
 async def _strip_old_choice(bot, chat_id, user_id):
     old_id = img2img_func.get_choice_msg(user_id)
@@ -34,7 +32,6 @@ async def _strip_old_choice(bot, chat_id, user_id):
             pass
         img2img_func.clear_choice_msg(user_id)
 
-
 async def _clear_old_ask(bot, chat_id, user_id):
     old_id = img2img_func.get_ask_msg(user_id)
     if old_id:
@@ -43,7 +40,6 @@ async def _clear_old_ask(bot, chat_id, user_id):
         except Exception:
             pass
         img2img_func.clear_ask_msg(user_id)
-
 
 async def _show_prompt_dialog(message, user_id, source):
     caption = source.get('caption') or ""
@@ -67,7 +63,6 @@ async def _show_prompt_dialog(message, user_id, source):
     msg = await message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     img2img_func.set_ask_msg(user_id, msg.message_id)
 
-
 async def _after_choice(message, user_id, source):
     caption = source.get('caption') or ""
     forwarded = source.get('forwarded', False)
@@ -76,7 +71,6 @@ async def _after_choice(message, user_id, source):
         await send_photo(message, user_id, caption, img2img=True)
     else:
         await _show_prompt_dialog(message, user_id, source)
-
 
 async def _ask_size(message, user_id, top, fit, caption, forwarded, msg_id):
     img2img_func.set_pending(user_id, top, fit, caption, forwarded, msg_id)
@@ -91,14 +85,12 @@ async def _ask_size(message, user_id, top, fit, caption, forwarded, msg_id):
     msg = await message.answer("Не проходит лимит.", reply_markup=kb)
     img2img_func.set_choice_msg(user_id, msg.message_id)
 
-
 def _tag_entry(entry, caption, forwarded, msg_id):
     entry = dict(entry)
     entry['caption'] = caption
     entry['forwarded'] = forwarded
     entry['msg_id'] = msg_id
     return entry
-
 
 @dp.message_handler(state=[SDStates.enter_prompt, Img2ImgStates.wait_prompt, Img2ImgStates.choose_size],
                     content_types=types.ContentTypes.PHOTO)
@@ -126,10 +118,10 @@ async def img2img_photo_handler(message: types.Message):
         img2img_func.clear_pending(uid)
         entry = _tag_entry(top, caption, forwarded, message.message_id)
         img2img_func.set_source(uid, entry)
+        await db_service.db_set_img2img_source(uid, entry)
         await _after_choice(message, uid, entry)
     else:
         await _ask_size(message, uid, top, fit, caption, forwarded, message.message_id)
-
 
 @dp.message_handler(state=[SDStates.enter_prompt, Img2ImgStates.wait_prompt, Img2ImgStates.choose_size],
                     content_types=types.ContentTypes.DOCUMENT)
@@ -163,6 +155,7 @@ async def img2img_document_handler(message: types.Message):
             img2img_func.clear_pending(uid)
             entry = _tag_entry(top, caption, forwarded, message.message_id)
             img2img_func.set_source(uid, entry)
+            await db_service.db_set_img2img_source(uid, entry)
             await _after_choice(message, uid, entry)
         else:
             tw, th = img2img_func.fit_size(w, h)
@@ -184,8 +177,8 @@ async def img2img_document_handler(message: types.Message):
         entry = _tag_entry({'file_id': doc.file_id, 'width': tw, 'height': th, 'b64': b64},
                            caption, forwarded, message.message_id)
         img2img_func.set_source(uid, entry)
+        await db_service.db_set_img2img_source(uid, entry)
         await _after_choice(message, uid, entry)
-
 
 @dp.callback_query_handler(state=Img2ImgStates.choose_size, text='img2img_size_original')
 async def img2img_size_original(callback: types.CallbackQuery):
@@ -199,6 +192,7 @@ async def img2img_size_original(callback: types.CallbackQuery):
         return
     entry = _tag_entry(pending['top'], pending['caption'], pending['forwarded'], pending['msg_id'])
     img2img_func.set_source(uid, entry)
+    await db_service.db_set_img2img_source(uid, entry)
     img2img_func.clear_pending(uid)
     try:
         await callback.bot.delete_message(callback.message.chat.id, callback.message.message_id)
@@ -206,7 +200,6 @@ async def img2img_size_original(callback: types.CallbackQuery):
         pass
     img2img_func.clear_choice_msg(uid)
     await _after_choice(callback.message, uid, entry)
-
 
 @dp.callback_query_handler(state=Img2ImgStates.choose_size, text='img2img_size_smaller')
 async def img2img_size_smaller(callback: types.CallbackQuery):
@@ -220,6 +213,7 @@ async def img2img_size_smaller(callback: types.CallbackQuery):
         return
     entry = _tag_entry(pending['fit'], pending['caption'], pending['forwarded'], pending['msg_id'])
     img2img_func.set_source(uid, entry)
+    await db_service.db_set_img2img_source(uid, entry)
     img2img_func.clear_pending(uid)
     try:
         await callback.bot.delete_message(callback.message.chat.id, callback.message.message_id)
@@ -228,12 +222,12 @@ async def img2img_size_smaller(callback: types.CallbackQuery):
     img2img_func.clear_choice_msg(uid)
     await _after_choice(callback.message, uid, entry)
 
-
 @dp.callback_query_handler(state=Img2ImgStates.choose_size, text='img2img_size_cancel')
 async def img2img_size_cancel(callback: types.CallbackQuery):
     uid = callback.from_user.id
     img2img_func.clear_pending(uid)
     img2img_func.clear_source(uid)
+    await db_service.db_clear_img2img_source(uid)
     try:
         await callback.bot.delete_message(callback.message.chat.id, callback.message.message_id)
     except Exception:
@@ -241,7 +235,6 @@ async def img2img_size_cancel(callback: types.CallbackQuery):
     img2img_func.clear_choice_msg(uid)
     await SDStates.enter_prompt.set()
     await send_menu(callback.message, uid)
-
 
 @dp.message_handler(state=Img2ImgStates.wait_prompt, content_types=types.ContentTypes.TEXT)
 async def img2img_prompt_handler(message: types.Message):
@@ -257,7 +250,6 @@ async def img2img_prompt_handler(message: types.Message):
     await SDStates.enter_prompt.set()
     await send_photo(message, uid, message.text, img2img=True)
 
-
 async def _run_with(callback, uid, text):
     await _clear_old_ask(callback.bot, callback.message.chat.id, uid)
     try:
@@ -271,7 +263,6 @@ async def _run_with(callback, uid, text):
     else:
         await send_menu(callback.message, uid)
 
-
 @dp.callback_query_handler(state=Img2ImgStates.wait_prompt, text='img2img_use_caption')
 async def img2img_use_caption(callback: types.CallbackQuery):
     uid = callback.from_user.id
@@ -281,17 +272,15 @@ async def img2img_use_caption(callback: types.CallbackQuery):
     source = img2img_func.get_source(uid) or {}
     await _run_with(callback, uid, source.get('caption') or "")
 
-
 @dp.callback_query_handler(state=Img2ImgStates.wait_prompt, text='img2img_use_prompt')
 async def img2img_use_prompt(callback: types.CallbackQuery):
     uid = callback.from_user.id
     if generation_busy():
         await callback.answer("⏳ Идёт генерация, дождитесь завершения.", show_alert=True)
         return
-    stored = await db_service.db_get_sd_setting(uid, 'sd_last_prompt') or ""
-    _, clean = await message_parse(stored)
+    i2 = await db_service.db_get_img2img(uid)
+    clean = i2.get('last_prompt') or ""
     await _run_with(callback, uid, clean)
-
 
 @dp.callback_query_handler(state=Img2ImgStates.wait_prompt, text='img2img_cancel')
 async def img2img_cancel_handler(callback: types.CallbackQuery):
@@ -307,6 +296,7 @@ async def img2img_cancel_handler(callback: types.CallbackQuery):
         except Exception:
             pass
     img2img_func.clear_source(uid)
+    await db_service.db_clear_img2img_source(uid)
     img2img_func.clear_ask_msg(uid)
     await SDStates.enter_prompt.set()
     await send_menu(callback.message, uid)

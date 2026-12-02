@@ -12,7 +12,6 @@ import requests
 
 from settings.bot_config import SD_API_URL
 
-
 def post_request_sd_api(endpoint, params, is_logging=True):
     url = f"{SD_API_URL}/sdapi/v1/{endpoint}"
     try:
@@ -23,7 +22,6 @@ def post_request_sd_api(endpoint, params, is_logging=True):
             logging.critical("Ошибка запроса к SD API. Проверь SD")
         return None
 
-
 def get_request_sd_api(endpoint, is_logging=True):
     url = f"{SD_API_URL}/sdapi/v1/{endpoint}"
     try:
@@ -33,7 +31,6 @@ def get_request_sd_api(endpoint, is_logging=True):
         if is_logging:
             logging.critical("Ошибка запроса к SD API. Проверь SD")
         return None
-
 
 async def get_sd_api_json(endpoint, is_logging=True):
     """Неблокирующий GET к SD API (asyncio.to_thread, Python 3.9+).
@@ -48,14 +45,11 @@ async def get_sd_api_json(endpoint, is_logging=True):
             logging.error(f"[SD API] Ошибка получения {endpoint}: {e}")
         return None
 
-
 def get_models_sd_api():
     return get_request_sd_api("sd-models").json()
 
-
 def get_hr_upscaler_sd_api():
     return get_request_sd_api("upscalers").json()
-
 
 def get_image_seed(image):
     png_payload = {
@@ -67,9 +61,7 @@ def get_image_seed(image):
         if image_info[j].find("Seed:") != -1:
             return image_info[j][6:]
 
-
 _adetailer_cache = None
-
 
 def adetailer_available():
     """Есть ли расширение ADetailer в SD. Кэш до перезапуска бота."""
@@ -89,9 +81,7 @@ def adetailer_available():
             logging.warning(f"[ADetailer] Ошибка проверки script-info: {e}")
     return _adetailer_cache
 
-
 _dynamic_prompts_cache = None
-
 
 def dynamic_prompts_available():
     """Есть ли расширение sd-dynamic-prompts в SD. Кэш до перезапуска бота."""

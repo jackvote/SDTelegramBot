@@ -48,13 +48,33 @@ settings_menu = InlineKeyboardMarkup(
     inline_keyboard=[
         [
             InlineKeyboardButton(text=str_var.current_settings, callback_data='current_settings'),
+            InlineKeyboardButton(text="📄 Промпты", callback_data='show_prompts'),
         ],
         [
-            InlineKeyboardButton(text=str_var.gen_settings, callback_data='gen_settings'),
+            InlineKeyboardButton(text="Txt2img", callback_data='gen_txt2img'),
+            InlineKeyboardButton(text="Img2img", callback_data='gen_img2img'),
+        ],
+        [
             InlineKeyboardButton(text=str_var.hr_settings, callback_data='hr_settings'),
+            InlineKeyboardButton(text=str_var.reset_settings, callback_data='reset_settings'),
         ],
         [
-            InlineKeyboardButton(text=str_var.reset_settings, callback_data='reset_settings'),
+            InlineKeyboardButton(text=str_var.cancel, callback_data='cancel'),
+        ],
+    ],
+)
+
+img2img_settings_menu = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text=str_var.negative_prompt, callback_data='negative_prompt'),
+            InlineKeyboardButton(text=str_var.sampler, callback_data='sampler'),
+            InlineKeyboardButton(text=str_var.steps, callback_data='steps'),
+        ],
+        [
+            InlineKeyboardButton(text=str_var.cfg_scale, callback_data='cfg_scale'),
+            InlineKeyboardButton(text=str_var.batch_count, callback_data='batch_count'),
+            InlineKeyboardButton(text="Denoise", callback_data='img2img_denoise'),
         ],
         [
             InlineKeyboardButton(text=str_var.cancel, callback_data='cancel'),
@@ -96,21 +116,17 @@ img2img_cancel_menu = InlineKeyboardMarkup(
     ]
 )
 
-
 async def user_samplers(api_samplers, hide_user_samplers):
     """Перенесено из misc_func: используется только здесь, разрывает цикл импортов."""
     return [x for x in api_samplers if x not in hide_user_samplers]
-
 
 async def text_slicer(list_items):
     """Чистая функция: возвращает новый список, не мутирует входной."""
     return [x[:30] if len(x) > 30 else x for x in list_items]
 
-
 async def checked_selected_items(db_items_list, api_items_list):
     """Чистая функция: возвращает новый список с отметками, не мутирует входной."""
     return ['✅ ' + x if x in db_items_list else x for x in api_items_list]
-
 
 def _paginate(n_items, num_rows=7, base_cols=2):
     """Единый расчёт колонок/элементов на страницу/числа страниц."""
@@ -123,7 +139,6 @@ def _paginate(n_items, num_rows=7, base_cols=2):
         pages = max(1, -(-n_items // per))
     return cols, per, pages
 
-
 async def create_hr_upscalers_keyboard(state: FSMContext = None):
     data = await api_service.get_sd_api_json('upscalers', is_logging=False)
     if data is None:
@@ -131,7 +146,6 @@ async def create_hr_upscalers_keyboard(state: FSMContext = None):
     names = sorted([x['name'] for x in data])
     display = await text_slicer(names)
     return await create_keyboard(display, names, prefix="upscaler_", state=state)
-
 
 async def create_samplers_keyboard(state: FSMContext = None):
     data = await api_service.get_sd_api_json('samplers', is_logging=False)
@@ -144,11 +158,9 @@ async def create_samplers_keyboard(state: FSMContext = None):
     display = await text_slicer(names)
     return await create_keyboard(display, names, prefix="sampler_", state=state)
 
-
 async def create_wh_keyboard(state: FSMContext = None):
     return await create_keyboard(str_var.wh_buttons, str_var.wh_buttons,
                                  prefix="wh_", state=state)
-
 
 async def create_models_keyboard(state: FSMContext = None):
     sd = await state.get_data() if state else {}
@@ -163,7 +175,6 @@ async def create_models_keyboard(state: FSMContext = None):
     display = await text_slicer(cache)
     cbs = [f"i_{i}" for i in range(len(cache))]
     return await create_keyboard(display, cbs, prefix="model_", state=state)
-
 
 async def _selection_keyboard(tg_id, state, endpoint, db_field, prefix):
     """Общая фабрика для стилей/LoRa: кэш в state, index-callbacks, фильтр."""
@@ -205,14 +216,11 @@ async def _selection_keyboard(tg_id, state, endpoint, db_field, prefix):
     return await create_keyboard(display, cbs, prefix=prefix, state=state,
                                  isConfirmed=True, is_filtered=is_filtered)
 
-
 async def create_styles_keyboard(tg_id, state: FSMContext = None):
     return await _selection_keyboard(tg_id, state, 'prompt-styles', 'sd_style', 'style_')
 
-
 async def create_loras_keyboard(tg_id, state: FSMContext = None):
     return await _selection_keyboard(tg_id, state, 'loras', 'sd_lora', 'lora_')
-
 
 async def create_keyboard(list_name_items, list_callback_items, num_columns=2, num_rows=7, prefix='',
                           state: FSMContext = None, isConfirmed=False, is_filtered=False):
@@ -268,7 +276,6 @@ async def create_keyboard(list_name_items, list_callback_items, num_columns=2, n
     keyboard.add(InlineKeyboardButton(text=str_var.cancel, callback_data="cancel"))
     return keyboard
 
-
 def settings_menu_for(is_admin):
     """Не мутирует глобальный settings_menu. Строит новую клавиатуру из шаблона,
     добавляя кнопку перезапуска SD в ряд со сбросом только для админа."""
@@ -278,7 +285,6 @@ def settings_menu_for(is_admin):
     if is_admin:
         target_row.append(InlineKeyboardButton(text=str_var.restart_sd, callback_data='restart_sd'))
     return InlineKeyboardMarkup(inline_keyboard=rows)
-
 
 async def create_hires_menu(tg_id):
     """Меню Hires+ADetailer. Блок ADetailer скрывается, если расширения нет."""
@@ -306,7 +312,6 @@ async def create_hires_menu(tg_id):
         rows.append([InlineKeyboardButton(text=ad_label, callback_data='ad_toggle')])
     rows.append([InlineKeyboardButton(text=str_var.cancel, callback_data='cancel')])
     return InlineKeyboardMarkup(inline_keyboard=rows)
-
 
 def hires_header():
     """Заголовок раздела: добавляет ADetailer, если расширение найдено."""

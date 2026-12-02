@@ -45,7 +45,6 @@ async def _sd_unavailable(callback, what: str):
         pass
     await SDStates.enter_prompt.set()
 
-
 @dp.message_handler(state=SDStates.enter_prompt, content_types=types.ContentTypes.TEXT)
 async def entered_prompt_handler(message: types.Message):
     if generation_busy():
@@ -54,6 +53,7 @@ async def entered_prompt_handler(message: types.Message):
     prompt = message['text']
     uid = message.from_user.id
     img2img_func.clear_source(uid)
+    await db_service.db_clear_img2img_source(uid)
     await db_service.db_set_last_prompt(uid, prompt)
     await message.bot.delete_message(message.chat.id, message.message_id)
     await clear_old_menu(message.bot, message.chat.id, uid)
@@ -63,6 +63,36 @@ async def entered_prompt_handler(message: types.Message):
         await restarting_sd(message)
         await asyncio.sleep(2)
         await send_photo(message, uid, prompt, response_list)
+
+async def _repeat(callback, with_seed):
+    uid = callback.from_user.id
+    stored = await db_service.db_get_sd_setting(uid, 'sd_last_prompt') or ""
+    source = img2img_func.get_source(uid)
+    saved = await db_service.db_get_img2img_source(uid)
+    img2img = bool(source) or bool(saved)
+    if img2img and not source and saved:
+        source = {'file_id': saved['file_id'], 'width': saved.get('width', 0),
+                  'height': saved.get('height', 0), 'b64': None}
+        img2img_func.set_source(uid, source)
+    seed, prompt = await message_parse(stored)
+    if with_seed and seed != -1:
+        text = f"{seed}&{prompt}"
+    else:
+        text = prompt
+    try:
+        await callback.bot.delete_message(callback.message.chat.id, callback.message.message_id)
+    except Exception:
+        pass
+    await clear_old_menu(callback.bot, callback.message.chat.id, uid)
+    if prompt != "":
+        if is_sd_launched():
+            await send_photo(callback.message, uid, text, response_list, img2img=img2img)
+        else:
+            await restarting_sd(callback)
+            await asyncio.sleep(2)
+            await send_photo(callback.message, uid, text, response_list, img2img=img2img)
+    else:
+        await callback.message.answer("✏️ Введите Prompt", reply_markup=main_menu)
 
 async def _repeat(callback, with_seed):
     uid = callback.from_user.id
@@ -96,7 +126,6 @@ async def repeat_handler(callback: types.CallbackQuery):
 async def repeat_with_seed_handler(callback: types.CallbackQuery):
     await _repeat(callback, with_seed=True)
 
-
 @dp.callback_query_handler(state=SDStates.enter_prompt, text='model')
 async def model_button_handler(callback: types.CallbackQuery, state: FSMContext):
     global callback_data
@@ -110,7 +139,6 @@ async def model_button_handler(callback: types.CallbackQuery, state: FSMContext)
     await callback.message.edit_text(f"<b>Текущая модель:</b>\n<i>{sd_model}</i>\n"
                                      f"👇🏻 Выбери новую модель...", reply_markup=kb)
     await SDStates.settings_set_model.set()
-
 
 @dp.callback_query_handler(Text(startswith="model_"), state=SDStates.settings_set_model)
 async def change_model_handler(callback: types.CallbackQuery, state: FSMContext):
@@ -151,7 +179,6 @@ async def change_model_handler(callback: types.CallbackQuery, state: FSMContext)
         await callback.answer()
         return
 
-
     await db_service.db_set_sd_settings(callback.from_user.id, 'sd_model', name)
     await callback.message.edit_text("Загружаю модель в SD...")
     thread_change_model = threading.Thread(target=change_model_callback, args=(callback.from_user.id, response_list))
@@ -175,7 +202,6 @@ async def styles_button_handler(callback: types.CallbackQuery, state: FSMContext
     await callback.message.edit_text("👇🏻 Выбери стили", reply_markup=kb)
     await SDStates.settings_set_style.set()
 
-
 @dp.callback_query_handler(state=SDStates.enter_prompt, text='loras')
 async def loras_button_handler(callback: types.CallbackQuery, state: FSMContext):
     global callback_data
@@ -187,7 +213,6 @@ async def loras_button_handler(callback: types.CallbackQuery, state: FSMContext)
         return
     await callback.message.edit_text("👇🏻 Выбери LoRa", reply_markup=kb)
     await SDStates.settings_set_lora.set()
-
 
 async def _selection_action(callback, state, cut, db_field, factory, labels):
     """Общий обработчик пагинации/фильтра/тумблеров для стилей и LoRa (index-callbacks)."""
@@ -266,13 +291,11 @@ async def _selection_action(callback, state, cut, db_field, factory, labels):
     else:
         await callback.answer()
 
-
 @dp.callback_query_handler(Text(startswith="style_"), state=SDStates.settings_set_style)
 async def change_style_handler(callback: types.CallbackQuery, state: FSMContext):
     await _selection_action(callback, state, 6, 'sd_style', create_styles_keyboard,
                             {'one': 'Стиль', 'many': 'Стили',
                              'filter': '📝 Активные стили (нажмите на стиль, чтобы отключить)'})
-
 
 @dp.callback_query_handler(Text(startswith="lora_"), state=SDStates.settings_set_lora)
 async def change_lora_handler(callback: types.CallbackQuery, state: FSMContext):
@@ -280,13 +303,11 @@ async def change_lora_handler(callback: types.CallbackQuery, state: FSMContext):
                             {'one': 'LoRa', 'many': 'LoRa',
                              'filter': '📝 Активные LoRa (нажмите на LoRa, чтобы отключить)'})
 
-
 @dp.callback_query_handler(state=SDStates.enter_prompt, text='settings')
 async def settings_button_handler(callback: types.CallbackQuery):
     kb = settings_menu_for(str(callback.from_user.id) in ADMINS)
     await callback.message.edit_text("⚙️ Настройки", reply_markup=kb)
     await SDStates.settings.set()
-
 
 @dp.callback_query_handler(state=[SDStates.settings_set_style,
                                   SDStates.settings_set_lora,

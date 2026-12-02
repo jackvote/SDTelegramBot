@@ -24,6 +24,7 @@ class SDStates(StatesGroup):
     settings_set_cfg_scale = State()
     settings_set_restore_face = State()
     settings_set_batch_count = State()
+    settings_set_img2img_denoise = State()
 
     hr_settings = State()
     hr_set_on_off = State()

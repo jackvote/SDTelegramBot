@@ -8,18 +8,18 @@ SDTelegramBot
 
 import asyncio
 import time
-import logging
 
 from aiogram import types
 from aiogram.dispatcher import FSMContext
 from aiogram.dispatcher.filters import Text
-from aiogram.types import Message, InlineKeyboardButton
+from aiogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils import markdown
 
+import logging
 import settings.string_variables as str_var
 from keyboards.inline.inline_menu import settings_menu, gen_settings_menu, inline_cancel, \
     main_menu, create_samplers_keyboard, create_wh_keyboard, settings_menu_for, \
-    create_hires_menu, hires_header
+    create_hires_menu, hires_header, img2img_settings_menu
 from loader import dp
 from settings.bot_config import ADMINS
 from states.all_states import SDStates
@@ -27,6 +27,22 @@ from utils.db_services import db_service
 from utils.misc_func import check_sd_path, restart_sd, is_sd_launched
 
 callback_data = None
+_prompts_msgs = {}
+
+async def _mode(state):
+    sd = await state.get_data()
+    return sd.get('settings_mode', 'txt2img')
+
+async def _gen_menu(state):
+    return img2img_settings_menu if await _mode(state) == 'img2img' else gen_settings_menu
+
+async def _save(state, uid, key, value):
+    if await _mode(state) == 'img2img':
+        await db_service.db_set_img2img(uid, key, value)
+    else:
+        col = {'sampler': 'sd_sampler', 'steps': 'sd_steps', 'cfg': 'sd_cfg_scale',
+               'n_prompt': 'sd_n_prompt', 'batch': 'sd_batch_count'}[key]
+        await db_service.db_set_sd_settings(uid, col, value)
 
 @dp.message_handler(commands=["settings"], state=SDStates.enter_prompt)
 async def settings_command_handler(message: Message):
@@ -35,45 +51,50 @@ async def settings_command_handler(message: Message):
     await message.answer("⚙️ Настройки", reply_markup=kb)
     await SDStates.settings.set()
 
-@dp.message_handler(state=SDStates.settings_set_n_prompt, content_types=types.ContentTypes.TEXT)
-async def nprompt_button_handler(message: Message, state: FSMContext):
-    await db_service.db_set_sd_settings(message.from_user.id, "sd_n_prompt", message.text)
-    await callback_data.message.edit_text("Negative Prompt установлен", reply_markup=gen_settings_menu)
-    await message.bot.delete_message(message_id=message.message_id, chat_id=message.chat.id)
+@dp.callback_query_handler(state=[SDStates.settings, SDStates.gen_settings], text='cancel')
+async def generation_settings(callback: types.CallbackQuery, state: FSMContext):
+    if await state.get_state() == SDStates.gen_settings.state:
+        kb = settings_menu_for(str(callback.from_user.id) in ADMINS)
+        await callback.message.edit_text("⚙️ Настройки", reply_markup=kb)
+        await SDStates.settings.set()
+    elif await state.get_state() == SDStates.settings.state:
+        await callback.message.edit_text("📖 Меню генерации", reply_markup=main_menu)
+        await SDStates.enter_prompt.set()
+
+@dp.callback_query_handler(state=[SDStates.settings_set_steps,
+                                  SDStates.settings_set_n_prompt,
+                                  SDStates.settings_set_wh,
+                                  SDStates.settings_set_cfg_scale,
+                                  SDStates.settings_set_batch_count,
+                                  SDStates.settings_set_sampler,
+                                  SDStates.settings_set_img2img_denoise], text='cancel')
+async def generation_settings_cancel(callback: types.CallbackQuery, state: FSMContext):
+    await callback.message.edit_text("⚙️ Настройки генерации", reply_markup=await _gen_menu(state))
     await SDStates.gen_settings.set()
 
-@dp.message_handler(state=SDStates.settings_set_steps, content_types=types.ContentTypes.TEXT)
-async def steps_button_handler(message: Message):
-    if message.text.isdigit():
-        await db_service.db_set_sd_settings(message.from_user.id, "sd_steps", int(message.text))
-        await callback_data.message.edit_text("Количество шагов задано", reply_markup=gen_settings_menu)
-        await message.bot.delete_message(message_id=message.message_id, chat_id=message.chat.id)
-        await SDStates.gen_settings.set()
-    else:
-        await message.answer("Ошибка ввода", reply_markup=inline_cancel)
+@dp.callback_query_handler(state=SDStates.settings, text='gen_settings')
+async def generation_settings(callback: types.CallbackQuery):
+    await callback.message.edit_text("⚙️ Настройки генерации", reply_markup=gen_settings_menu)
+    await SDStates.gen_settings.set()
 
-@dp.message_handler(state=SDStates.settings_set_cfg_scale, content_types=types.ContentTypes.TEXT)
-async def cfg_scale_button_handler(message: Message):
-    try:
-        await db_service.db_set_sd_settings(message.from_user.id, "sd_cfg_scale", float(message.text))
-        await callback_data.message.edit_text("CFG Scale задан", reply_markup=gen_settings_menu)
-        await message.bot.delete_message(message_id=message.message_id, chat_id=message.chat.id)
-        await SDStates.gen_settings.set()
-    except ValueError:
-        await message.answer("Ошибка ввода", reply_markup=inline_cancel)
+@dp.callback_query_handler(state=SDStates.settings, text='gen_txt2img')
+async def gen_txt2img_handler(callback: types.CallbackQuery, state: FSMContext):
+    await state.update_data(settings_mode='txt2img')
+    await callback.message.edit_text("⚙️ Настройки генерации (Txt2img)", reply_markup=gen_settings_menu)
+    await SDStates.gen_settings.set()
 
-@dp.message_handler(state=SDStates.settings_set_batch_count, content_types=types.ContentTypes.TEXT)
-async def batch_count_button_handler(message: Message):
-    if message.text.isdigit():
-        if 1 <= int(message.text) <= 8:
-            await db_service.db_set_sd_settings(message.from_user.id, "sd_batch_count", int(message.text))
-            await callback_data.message.edit_text("Batch count задан", reply_markup=gen_settings_menu)
-            await message.bot.delete_message(message_id=message.message_id, chat_id=message.chat.id)
-            await SDStates.gen_settings.set()
-        else:
-            await message.answer("Batch count должен быть от 1 до 8", reply_markup=inline_cancel)
-    else:
-        await message.answer("Введите число", reply_markup=inline_cancel)
+@dp.callback_query_handler(state=SDStates.settings, text='gen_img2img')
+async def gen_img2img_handler(callback: types.CallbackQuery, state: FSMContext):
+    await state.update_data(settings_mode='img2img')
+    await db_service.db_get_img2img(callback.from_user.id)
+    await callback.message.edit_text("⚙️ Настройки генерации (Img2img)", reply_markup=img2img_settings_menu)
+    await SDStates.gen_settings.set()
+
+@dp.callback_query_handler(state=SDStates.settings, text='hr_settings')
+async def hr_settings_handler(callback: types.CallbackQuery):
+    kb = await create_hires_menu(callback.from_user.id)
+    await callback.message.edit_text(hires_header(), reply_markup=kb)
+    await SDStates.hr_settings.set()
 
 @dp.callback_query_handler(state=SDStates.settings, text='current_settings')
 async def current_settings(callback: types.CallbackQuery):
@@ -95,166 +116,54 @@ async def current_settings(callback: types.CallbackQuery):
                      markdown.hbold("\nHires Denoising Strength: ") + markdown.hitalic(db_result[13]) + \
                      markdown.hbold("\nHires Upscale by: ") + markdown.hitalic(db_result[14])
 
+    i2 = await db_service.db_get_img2img(callback.from_user.id)
+    img2img_block = (markdown.hbold("\n\n--- Img2img ---") +
+                     markdown.hbold("\nSampler: ") + markdown.hitalic(i2['sampler']) +
+                     markdown.hbold("\nSteps: ") + markdown.hitalic(i2['steps']) +
+                     markdown.hbold("\nCFG Scale: ") + markdown.hitalic(i2['cfg']) +
+                     markdown.hbold("\nBatch count: ") + markdown.hitalic(i2['batch']) +
+                     markdown.hbold("\nDenoise: ") + markdown.hitalic(i2['denoise']))
+
     kb = settings_menu_for(str(callback.from_user.id) in ADMINS)
-    await callback.message.edit_text(
-        current_settings + hires_settings if db_result[10] == 1 else current_settings,
-        reply_markup=kb
-    )
+    full = current_settings
+    if db_result[10] == 1:
+        full += hires_settings
+    full += img2img_block
+    await callback.message.edit_text(full, reply_markup=kb)
 
-@dp.callback_query_handler(state=[SDStates.settings, SDStates.gen_settings], text='cancel')
-async def generation_settings(callback: types.CallbackQuery, state: FSMContext):
-    if await state.get_state() == SDStates.gen_settings.state:
-        kb = settings_menu_for(str(callback.from_user.id) in ADMINS)
-        await callback.message.edit_text("⚙️ Настройки", reply_markup=kb)
-        await SDStates.settings.set()
-    elif await state.get_state() == SDStates.settings.state:
-        await callback.message.edit_text("📖 Меню генерации", reply_markup=main_menu)
-        await SDStates.enter_prompt.set()
-
-@dp.callback_query_handler(state=[SDStates.settings_set_steps,
-                                  SDStates.settings_set_n_prompt,
-                                  SDStates.settings_set_wh,
-                                  SDStates.settings_set_cfg_scale,
-                                  SDStates.settings_set_batch_count,
-                                  SDStates.settings_set_sampler], text='cancel')
-async def generation_settings(callback: types.CallbackQuery):
-    await callback.message.edit_text("⚙️ Настройки генерации", reply_markup=gen_settings_menu)
-    await SDStates.gen_settings.set()
-
-@dp.callback_query_handler(state=SDStates.settings, text='gen_settings')
-async def generation_settings(callback: types.CallbackQuery):
-    await callback.message.edit_text("⚙️ Настройки генерации", reply_markup=gen_settings_menu)
-    await SDStates.gen_settings.set()
-
-@dp.callback_query_handler(state=SDStates.settings, text='hr_settings')
-async def generation_settings(callback: types.CallbackQuery):
-    kb = await create_hires_menu(callback.from_user.id)
-    await callback.message.edit_text(hires_header(), reply_markup=kb)
-    await SDStates.hr_settings.set()
-
-@dp.callback_query_handler(state=SDStates.gen_settings, text='negative_prompt')
-async def n_prompt_button_handler(callback: types.CallbackQuery):
-    global callback_data
-    callback_data = callback
-    current_settings = await db_service.db_get_sd_settings(callback.from_user.id)
-    await callback.message.edit_text(
-        f"<b>Текущий Negative Prompt:</b>\n<code>{current_settings['sd_n_prompt']}</code>\n"
-        f"✏️ Напиши Negative prompt", reply_markup=inline_cancel)
-    await SDStates.settings_set_n_prompt.set()
-
-@dp.callback_query_handler(state=SDStates.gen_settings, text='sampler')
-async def sampler_button_handler(callback: types.CallbackQuery, state: FSMContext):
-    global callback_data
-    callback_data = callback
-    current_settings = await db_service.db_get_sd_settings(callback.from_user.id)
-    await state.update_data(current_page=0)
-    sample_keyboard = await create_samplers_keyboard(state)
-    await callback.message.edit_text(f"<b>Текущий Sampler:</b>\n <i>{current_settings['sd_sampler']}</i>\n"
-                                     f"✏️ Выбери Sampler", reply_markup=sample_keyboard)
-    await SDStates.settings_set_sampler.set()
-
-@dp.callback_query_handler(state=SDStates.gen_settings, text='steps')
-async def steps_button_handler(callback: types.CallbackQuery):
-    global callback_data
-    callback_data = callback
-    current_settings = await db_service.db_get_sd_settings(callback.from_user.id)
-    await callback.message.edit_text(f"<b>Текущий Steps:</b>\n <i>{current_settings['sd_steps']}</i>\n"
-                                     f"✏️ Введи количество шагов генерации", reply_markup=inline_cancel)
-    await SDStates.settings_set_steps.set()
-
-@dp.callback_query_handler(state=SDStates.gen_settings, text='width_height')
-async def wh_button_handler(callback: types.CallbackQuery, state: FSMContext):
-    global callback_data
-    callback_data = callback
-    current_settings = await db_service.db_get_sd_settings(callback.from_user.id)
-    await state.update_data(current_page=0)
-    width_height_keyboard = await create_wh_keyboard(state)
-    await callback.message.edit_text(f"<b>Текущие Width x Height:</b>\n <i>{current_settings['sd_width_height']}</i>\n"
-                                     f"✏️ Введи ширину и высоту, через 'x'", reply_markup=width_height_keyboard)
-    await SDStates.settings_set_wh.set()
-
-@dp.callback_query_handler(state=SDStates.gen_settings, text='cfg_scale')
-async def cfg_scale_button_handler(callback: types.CallbackQuery):
-    global callback_data
-    callback_data = callback
-    current_settings = await db_service.db_get_sd_settings(callback.from_user.id)
-    await callback.message.edit_text(f"<b>Текущий CFG Scale:</b>\n <i>{current_settings['sd_cfg_scale']}</i>\n"
-                                     f"✏️ Введи CFG Scale (дробное число, через точку)", reply_markup=inline_cancel)
-    await SDStates.settings_set_cfg_scale.set()
-
-@dp.callback_query_handler(state=SDStates.gen_settings, text='batch_count')
-async def batch_count_button_handler(callback: types.CallbackQuery):
-    global callback_data
-    callback_data = callback
-    current_settings = await db_service.db_get_sd_settings(callback.from_user.id)
-    await callback.message.edit_text(f"<b>Текущий Batch count:</b>\n <i>{current_settings['sd_batch_count']}</i>\n"
-                                     f"✏️ Введи Batch count (MAX 8)", reply_markup=inline_cancel)
-    await SDStates.settings_set_batch_count.set()
-
-@dp.callback_query_handler(Text(startswith="wh_"), state=SDStates.settings_set_wh)
-async def change_wh_handler(callback: types.CallbackQuery, state: FSMContext):
-    state_data = await state.get_data()
-    current_model_page = state_data.get('current_page')
-    num_pages = state_data.get('num_pages')
-    action = callback.data[3:]          # префикс "wh_" = 3 символа
-    logging.info(f"[wh] callback={callback.data!r} -> action={action!r}")
-
-    if action == "prev_page":
-        if current_model_page > 0:
-            current_model_page -= 1
-            await state.update_data(current_page=current_model_page)
-            styles_keyboard = await create_wh_keyboard(state=state)
-            await callback.message.edit_text(f"Страница {current_model_page + 1} из {num_pages}",
-                                             reply_markup=styles_keyboard)
+@dp.callback_query_handler(state=SDStates.settings, text='show_prompts')
+async def show_prompts_handler(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    t = await db_service.db_get_sd_setting(uid, 'sd_txt2img_prompt') or ''
+    ip = (await db_service.db_get_img2img(uid)).get('last_prompt') or ''
+    messages = []
+    for title, body in (("📄 Txt2img промпт:", t), ("📄 Img2img промпт:", ip)):
+        if not body:
+            messages.append(f"{title} нет")
+        elif len(body) <= 3500:
+            messages.append(f"{title}\n<code>{body}</code>")
         else:
-            await callback.answer()
+            messages.append(title)
+            for i in range(0, len(body), 3500):
+                messages.append(f"<code>{body[i:i + 3500]}</code>")
+    ids = []
+    for idx, text in enumerate(messages):
+        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Скрыть", callback_data='hide_prompts')]]) \
+            if idx == len(messages) - 1 else None
+        m = await callback.message.answer(text, reply_markup=kb)
+        ids.append(m.message_id)
+    _prompts_msgs[uid] = ids
+    await callback.answer()
 
-    elif action == "next_page":
-        if current_model_page < num_pages - 1:
-            current_model_page += 1
-            await state.update_data(current_page=current_model_page)
-            styles_keyboard = await create_wh_keyboard(state=state)
-            await callback.message.edit_text(f"Страница {current_model_page + 1} из {num_pages}",
-                                             reply_markup=styles_keyboard)
-        else:
-            await callback.answer()
-
-    else:
-        await db_service.db_set_sd_settings(callback.from_user.id, "sd_width_height", action)
-        await callback.message.edit_text(f"<b>Width x Height задан</b>", reply_markup=gen_settings_menu)
-        await SDStates.gen_settings.set()
-
-@dp.callback_query_handler(Text(startswith="sampler_"), state=SDStates.settings_set_sampler)
-async def change_sampler_handler(callback: types.CallbackQuery, state: FSMContext):
-    state_data = await state.get_data()
-    current_model_page = state_data.get('current_page')
-    num_pages = state_data.get('num_pages')
-    action = callback.data.split("_")[1]
-
-    if action == "prev_page":
-        if current_model_page > 0:
-            current_model_page -= 1
-            await state.update_data(current_page=current_model_page)
-            styles_keyboard = await create_samplers_keyboard(state=state)
-            await callback.message.edit_text(f"Страница {current_model_page + 1} из {num_pages}",
-                                             reply_markup=styles_keyboard)
-        else:
-            await callback.answer()
-
-    elif action == "next_page":
-        if current_model_page < num_pages - 1:
-            current_model_page += 1
-            await state.update_data(current_page=current_model_page)
-            styles_keyboard = await create_samplers_keyboard(state=state)
-            await callback.message.edit_text(f"Страница {current_model_page + 1} из {num_pages}",
-                                             reply_markup=styles_keyboard)
-        else:
-            await callback.answer()
-
-    else:
-        await db_service.db_set_sd_settings(callback.from_user.id, "sd_sampler", action)
-        await callback.message.edit_text(f"<b>Sampler \"{action}\" задан</b>", reply_markup=gen_settings_menu)
-        await SDStates.gen_settings.set()
+@dp.callback_query_handler(state=SDStates.settings, text='hide_prompts')
+async def hide_prompts_handler(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    for mid in _prompts_msgs.pop(uid, []):
+        try:
+            await callback.bot.delete_message(callback.message.chat.id, mid)
+        except Exception:
+            pass
+    await callback.answer()
 
 @dp.callback_query_handler(state=SDStates.settings, text='reset_settings')
 async def reset_settings_handler(callback: types.CallbackQuery):
@@ -285,3 +194,152 @@ async def restart_sd_handler(callback: types.CallbackQuery):
         await callback.message.edit_text("⛔️ Перезапуск SD невозможен, ошибка в пути к папке SD",
                                          reply_markup=main_menu)
         await SDStates.enter_prompt.set()
+
+@dp.callback_query_handler(state=SDStates.gen_settings, text='sampler')
+async def sampler_button_handler(callback: types.CallbackQuery, state: FSMContext):
+    global callback_data
+    callback_data = callback
+    mode = await _mode(state)
+    cur = (await db_service.db_get_img2img(callback.from_user.id))['sampler'] if mode == 'img2img' \
+        else await db_service.db_get_sd_setting(callback.from_user.id, 'sd_sampler')
+    await state.update_data(current_page=0)
+    sample_keyboard = await create_samplers_keyboard(state)
+    await callback.message.edit_text(f"<b>Текущий Sampler:</b>\n <i>{cur}</i>\n✏️ Выбери Sampler", reply_markup=sample_keyboard)
+    await SDStates.settings_set_sampler.set()
+
+@dp.callback_query_handler(Text(startswith="sampler_"), state=SDStates.settings_set_sampler)
+async def change_sampler_handler(callback: types.CallbackQuery, state: FSMContext):
+    sd = await state.get_data()
+    page = sd.get('current_page', 0)
+    num_pages = sd.get('num_pages', 1)
+    action = callback.data.split("_")[1]
+    if action in ("prev_page", "next_page"):
+        page = page - 1 if action == "prev_page" and page > 0 else (page + 1 if action == "next_page" and page < num_pages - 1 else page)
+        await state.update_data(current_page=page)
+        kb = await create_samplers_keyboard(state=state)
+        await callback.message.edit_text(f"Страница {page + 1} из {num_pages}", reply_markup=kb)
+    else:
+        await _save(state, callback.from_user.id, 'sampler', action)
+        await callback.message.edit_text(f'<b>Sampler "{action}" задан</b>', reply_markup=await _gen_menu(state))
+        await SDStates.gen_settings.set()
+
+@dp.message_handler(state=SDStates.settings_set_steps, content_types=types.ContentTypes.TEXT)
+async def steps_message_handler(message: types.Message, state: FSMContext):
+    if message.text.isdigit():
+        await _save(state, message.from_user.id, 'steps', int(message.text))
+        await callback_data.message.edit_text("Количество шагов задано", reply_markup=await _gen_menu(state))
+        await message.bot.delete_message(message_id=message.message_id, chat_id=message.chat.id)
+        await SDStates.gen_settings.set()
+    else:
+        await message.answer("Ошибка ввода", reply_markup=inline_cancel)
+
+@dp.callback_query_handler(state=SDStates.gen_settings, text='cfg_scale')
+async def cfg_button_handler(callback: types.CallbackQuery, state: FSMContext):
+    global callback_data
+    callback_data = callback
+    mode = await _mode(state)
+    cur = (await db_service.db_get_img2img(callback.from_user.id))['cfg'] if mode == 'img2img' \
+        else await db_service.db_get_sd_setting(callback.from_user.id, 'sd_cfg_scale')
+    await callback.message.edit_text(f"<b>Текущий CFG Scale:</b>\n <i>{cur}</i>\n✏️ Введи CFG Scale", reply_markup=inline_cancel)
+    await SDStates.settings_set_cfg_scale.set()
+
+@dp.message_handler(state=SDStates.settings_set_cfg_scale, content_types=types.ContentTypes.TEXT)
+async def cfg_message_handler(message: types.Message, state: FSMContext):
+    try:
+        await _save(state, message.from_user.id, 'cfg', float(message.text))
+        await callback_data.message.edit_text("CFG Scale задан", reply_markup=await _gen_menu(state))
+        await message.bot.delete_message(message_id=message.message_id, chat_id=message.chat.id)
+        await SDStates.gen_settings.set()
+    except ValueError:
+        await message.answer("Ошибка ввода", reply_markup=inline_cancel)
+
+@dp.callback_query_handler(state=SDStates.gen_settings, text='batch_count')
+async def batch_button_handler(callback: types.CallbackQuery, state: FSMContext):
+    global callback_data
+    callback_data = callback
+    mode = await _mode(state)
+    cur = (await db_service.db_get_img2img(callback.from_user.id))['batch'] if mode == 'img2img' \
+        else await db_service.db_get_sd_setting(callback.from_user.id, 'sd_batch_count')
+    await callback.message.edit_text(f"<b>Текущий Batch count:</b>\n <i>{cur}</i>\n✏️ Введи Batch count (MAX 8)", reply_markup=inline_cancel)
+    await SDStates.settings_set_batch_count.set()
+
+@dp.message_handler(state=SDStates.settings_set_batch_count, content_types=types.ContentTypes.TEXT)
+async def batch_message_handler(message: types.Message, state: FSMContext):
+    if message.text.isdigit() and 1 <= int(message.text) <= 8:
+        await _save(state, message.from_user.id, 'batch', int(message.text))
+        await callback_data.message.edit_text("Batch count задан", reply_markup=await _gen_menu(state))
+        await message.bot.delete_message(message_id=message.message_id, chat_id=message.chat.id)
+        await SDStates.gen_settings.set()
+    else:
+        await message.answer("Batch count должен быть от 1 до 8", reply_markup=inline_cancel)
+
+@dp.message_handler(state=SDStates.settings_set_n_prompt, content_types=types.ContentTypes.TEXT)
+async def nprompt_message_handler(message: types.Message, state: FSMContext):
+    await _save(state, message.from_user.id, 'n_prompt', message.text)
+    await callback_data.message.edit_text("Negative Prompt установлен", reply_markup=await _gen_menu(state))
+    await message.bot.delete_message(message_id=message.message_id, chat_id=message.chat.id)
+    await SDStates.gen_settings.set()
+
+@dp.callback_query_handler(state=SDStates.gen_settings, text='img2img_denoise')
+async def denoise_button_handler(callback: types.CallbackQuery, state: FSMContext):
+    global callback_data
+    callback_data = callback
+    cur = (await db_service.db_get_img2img(callback.from_user.id))['denoise']
+    await callback.message.edit_text(f"<b>Текущий Denoise:</b>\n <i>{cur}</i>\n✏️ Введи Denoise (0..1)", reply_markup=inline_cancel)
+    await SDStates.settings_set_img2img_denoise.set()
+
+@dp.message_handler(state=SDStates.settings_set_img2img_denoise, content_types=types.ContentTypes.TEXT)
+async def denoise_message_handler(message: types.Message, state: FSMContext):
+    try:
+        val = float(message.text.replace(',', '.'))
+        if not 0 <= val <= 1:
+            raise ValueError
+        await db_service.db_set_img2img(message.from_user.id, 'denoise', val)
+        await callback_data.message.edit_text("Denoise задан", reply_markup=img2img_settings_menu)
+        await message.bot.delete_message(message_id=message.message_id, chat_id=message.chat.id)
+        await SDStates.gen_settings.set()
+    except ValueError:
+        await message.answer("Ошибка ввода (0..1)", reply_markup=inline_cancel)
+
+@dp.callback_query_handler(state=SDStates.gen_settings, text='width_height')
+async def wh_button_handler(callback: types.CallbackQuery, state: FSMContext):
+    global callback_data
+    callback_data = callback
+    current_settings = await db_service.db_get_sd_settings(callback.from_user.id)
+    await state.update_data(current_page=0)
+    width_height_keyboard = await create_wh_keyboard(state)
+    await callback.message.edit_text(f"<b>Текущие Width x Height:</b>\n <i>{current_settings['sd_width_height']}</i>\n✏️ Введи ширину и высоту, через 'x'", reply_markup=width_height_keyboard)
+    await SDStates.settings_set_wh.set()
+
+@dp.callback_query_handler(Text(startswith="wh_"), state=SDStates.settings_set_wh)
+async def change_wh_handler(callback: types.CallbackQuery, state: FSMContext):
+    state_data = await state.get_data()
+    current_model_page = state_data.get('current_page')
+    num_pages = state_data.get('num_pages')
+    action = callback.data[3:]
+    logging.info(f"[wh] callback={callback.data!r} -> action={action!r}")
+
+    if action == "prev_page":
+        if current_model_page > 0:
+            current_model_page -= 1
+            await state.update_data(current_page=current_model_page)
+            styles_keyboard = await create_wh_keyboard(state=state)
+            await callback.message.edit_text(f"Страница {current_model_page + 1} из {num_pages}",
+                                             reply_markup=styles_keyboard)
+        else:
+            await callback.answer()
+
+    elif action == "next_page":
+        if current_model_page < num_pages - 1:
+            current_model_page += 1
+            await state.update_data(current_page=current_model_page)
+            styles_keyboard = await create_wh_keyboard(state=state)
+            await callback.message.edit_text(f"Страница {current_model_page + 1} из {num_pages}",
+                                             reply_markup=styles_keyboard)
+        else:
+            await callback.answer()
+
+    else:
+        await db_service.db_set_sd_settings(callback.from_user.id, "sd_width_height", action)
+        await callback.message.edit_text(f"<b>Width x Height задан</b>", reply_markup=gen_settings_menu)
+        await SDStates.gen_settings.set()

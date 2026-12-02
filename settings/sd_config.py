@@ -71,18 +71,14 @@ BIT_HD = 1
 BIT_AD = 2
 BIT_MODELS = (4, 8, 16)
 
-
 def bit_on(mask, bit):
     return (mask & bit) != 0
-
 
 def bit_toggle(mask, bit):
     return mask ^ bit
 
-
 def ad_model_bits(mask):
     return [i for i, b in enumerate(BIT_MODELS) if mask & b]
-
 
 def ad_ensure_default_model(mask):
     """Если AD включён, но ни одна модель не выбрана — включаем первую."""

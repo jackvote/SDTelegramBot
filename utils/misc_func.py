@@ -59,7 +59,14 @@ async def send_menu(message, user_id, text="📖 Меню генерации"):
 
 async def generate_image(tg_id: int, last_prompt, seed, init_b64=None, denoise=None, size=None):
     db_result = await db_service.db_get_sd_settings(tg_id)
-    batch_count = db_result[9]
+    if init_b64:
+        i2 = await db_service.db_get_img2img(tg_id)
+        sampler, steps, cfg = i2['sampler'], i2['steps'], i2['cfg']
+        n_prompt, batch_count = i2['n_prompt'], i2['batch']
+        denoise = denoise if denoise is not None else i2['denoise']
+    else:
+        sampler, steps, cfg = db_result[5], db_result[6], db_result[8]
+        n_prompt, batch_count = db_result[4], db_result[9]
     batch_size = 1
     if use_batch_size_2 and batch_count % 2 == 0:
         batch_size = 2
@@ -67,13 +74,13 @@ async def generate_image(tg_id: int, last_prompt, seed, init_b64=None, denoise=N
     m = re.search(r'(\d+)x(\d+)', db_result[7])
     params = {
         "prompt": last_prompt,
-        "negative_prompt": db_result[4],
+        "negative_prompt": n_prompt,
         "styles": db_result[2].split('&'),
-        "cfg_scale": db_result[8],
-        "steps": db_result[6],
+        "cfg_scale": cfg,
+        "steps": steps,
         "width": int(m.group(1)),
         "height": int(m.group(2)),
-        "sampler_name": db_result[5],
+        "sampler_name": sampler,
         "n_iter": batch_count,
         "batch_size": batch_size,
         "save_images": 'true' if save_files else 'false',
@@ -267,6 +274,12 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
         return
 
     source = img2img_func.get_source(user_id) if img2img else None
+    if img2img and source is None:
+        saved = await db_service.db_get_img2img_source(user_id)
+        if saved:
+            source = {'file_id': saved['file_id'], 'width': saved.get('width', 0),
+                      'height': saved.get('height', 0), 'b64': None}
+            img2img_func.set_source(user_id, source)
     db_result = await db_service.db_get_sd_settings(user_id)
     if img2img and source is None:
         img2img = False
@@ -282,9 +295,18 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
     try:
         sd_model = await change_sd_model(user_id)
         lora = await db_service.db_get_sd_setting(user_id, 'sd_lora')
-        sd_sampler = await db_service.db_get_sd_setting(user_id, 'sd_sampler')
+        if img2img:
+            i2 = await db_service.db_get_img2img(user_id)
+            sd_sampler = i2['sampler']
+            denoise = i2['denoise']
+            steps = i2['steps']
+            cfg = i2['cfg']
+        else:
+            sd_sampler = await db_service.db_get_sd_setting(user_id, 'sd_sampler')
+            denoise = None
+            steps = db_result[6]
+            cfg = db_result[8]
         seed, prompt = await message_parse(last_prompt)
-        denoise = img2img_denoising_strength if img2img else None
         weights, prompt_clean = parse_lora_weights(prompt)
 
         if has_dynamic_prompt_syntax(prompt_clean) and not api_service.dynamic_prompts_available():
@@ -310,7 +332,6 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
         sd_lock.release()
 
     style = await db_service.db_get_sd_setting(user_id, 'sd_style')
-    steps = db_result[6]
     if img2img:
         w, h = size
         size_str = f"{w}x{h}"
@@ -322,7 +343,7 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
         tech += f"\n<b>Styles: </b><i>{style.replace('&', ', ')}</i>"
     if lora != '':
         tech += f"\n<b>LoRa: </b><i>{build_lora_caption(lora, weights)}</i>"
-    tech += f"\n<b>Size: </b><i>{size_str}</i>  <b>CFG Scale: </b><i>{db_result[8]}</i>"
+    tech += f"\n<b>Size: </b><i>{size_str}</i>  <b>CFG Scale: </b><i>{cfg}</i>"
     mask = int(db_result[10] or 0)
     if not img2img and sd_config.bit_on(mask, sd_config.BIT_HD):
         tech += f"\n<b>Upscaler: </b><i>{db_result[11]} ({db_result[12]} steps)</i>"
@@ -340,7 +361,12 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
         logging.info(f"[gen] Завершено успешно. Отправка {len(results[0]['images'])} изображений: user={user_id}")
         base_seed = api_service.get_image_seed(results[0]['images'][0])
         await db_service.db_set_last_prompt(user_id, f"{base_seed}&{prompt}")
-        if not img2img:
+        if img2img:
+            await db_service.db_set_img2img(user_id, 'last_prompt', prompt_clean)
+            await db_service.db_set_img2img_source(user_id, source)
+        else:
+            await db_service.db_set_text(user_id, 'sd_txt2img_prompt', prompt_clean)
+            await db_service.db_clear_img2img_source(user_id)
             img2img_func.clear_source(user_id)
         try:
             await message.bot.delete_message(chat_id=chat_id, message_id=message_id)
