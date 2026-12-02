@@ -18,7 +18,7 @@ from settings.sd_config import img2img_max_mb
 from states.all_states import SDStates
 from utils import img2img_func
 from utils.img2img_func import Img2ImgStates
-from utils.misc_func import clear_old_menu, send_menu, send_photo
+from utils.misc_func import clear_old_menu, send_menu, send_photo, generation_busy
 
 async def _strip_old_choice(bot, chat_id, user_id):
     old_id = img2img_func.get_choice_msg(user_id)
@@ -64,6 +64,9 @@ async def _ask_size(message, user_id, top, fit, caption):
 @dp.message_handler(state=[SDStates.enter_prompt, Img2ImgStates.wait_prompt, Img2ImgStates.choose_size],
                     content_types=types.ContentTypes.PHOTO)
 async def img2img_photo_handler(message: types.Message):
+    if generation_busy():
+        await message.answer("⏳ Идёт генерация, дождитесь завершения и повторите запрос.")
+        return
     uid = message.from_user.id
     if message.media_group_id:
         await message.answer("Не знаю, какое изображение обрабатывать. Пришлите одно с промптом.")
@@ -89,6 +92,9 @@ async def img2img_photo_handler(message: types.Message):
 @dp.message_handler(state=[SDStates.enter_prompt, Img2ImgStates.wait_prompt, Img2ImgStates.choose_size],
                     content_types=types.ContentTypes.DOCUMENT)
 async def img2img_document_handler(message: types.Message):
+    if generation_busy():
+        await message.answer("⏳ Идёт генерация, дождитесь завершения и повторите запрос.")
+        return
     uid = message.from_user.id
     doc = message.document
     if not doc or not (doc.mime_type or "").startswith("image/"):
@@ -137,6 +143,9 @@ async def img2img_document_handler(message: types.Message):
 
 @dp.callback_query_handler(state=Img2ImgStates.choose_size, text='img2img_size_original')
 async def img2img_size_original(callback: types.CallbackQuery):
+    if generation_busy():
+        await callback.answer("⏳ Идёт генерация, дождитесь завершения.", show_alert=True)
+        return
     uid = callback.from_user.id
     pending = img2img_func.get_pending(uid)
     if not pending:
@@ -154,6 +163,9 @@ async def img2img_size_original(callback: types.CallbackQuery):
 
 @dp.callback_query_handler(state=Img2ImgStates.choose_size, text='img2img_size_smaller')
 async def img2img_size_smaller(callback: types.CallbackQuery):
+    if generation_busy():
+        await callback.answer("⏳ Идёт генерация, дождитесь завершения.", show_alert=True)
+        return
     uid = callback.from_user.id
     pending = img2img_func.get_pending(uid)
     if not pending:
@@ -184,6 +196,9 @@ async def img2img_size_cancel(callback: types.CallbackQuery):
 
 @dp.message_handler(state=Img2ImgStates.wait_prompt, content_types=types.ContentTypes.TEXT)
 async def img2img_prompt_handler(message: types.Message):
+    if generation_busy():
+        await message.answer("⏳ Идёт генерация, дождитесь завершения и повторите запрос.")
+        return
     uid = message.from_user.id
     await _clear_old_ask(message.bot, message.chat.id, uid)
     try:

@@ -37,6 +37,9 @@ from utils.sd_api.api_service import get_request_sd_api
 
 sd_lock = asyncio.Lock()
 
+def generation_busy():
+    return sd_lock.locked()
+
 async def clear_old_menu(bot, chat_id, user_id):
     """Удаляет предыдущее сообщение главного меню, если его номер известен."""
     old_id = await db_service.db_get_menu_msg_id(user_id)
@@ -259,18 +262,8 @@ def change_model_callback(user_id, response):
     return loop
 
 async def send_photo(message, user_id, last_prompt, response_list=None, with_seed=False, img2img=False):
-    # with_seed оставлен для совместимости сигнатуры; сид теперь вшивает меню.
-    if sd_lock.locked():
-        w_chat, w_msg = await progress_bar(
-            message.chat.id,
-            lambda: not sd_lock.locked(),
-            header="⛔️ Очередь занята, повторите запрос позже."
-        )
-        try:
-            await message.bot.delete_message(chat_id=w_chat, message_id=w_msg)
-        except Exception:
-            pass
-        await send_menu(message, user_id, text="✅ Освободилось. Повторите запрос.")
+    if generation_busy():
+        await message.answer("⏳ Идёт генерация, дождитесь завершения и повторите запрос.")
         return
 
     source = img2img_func.get_source(user_id) if img2img else None
@@ -290,14 +283,14 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
         sd_model = await change_sd_model(user_id)
         lora = await db_service.db_get_sd_setting(user_id, 'sd_lora')
         sd_sampler = await db_service.db_get_sd_setting(user_id, 'sd_sampler')
-        seed, prompt, denoise, prefix = await message_parse(last_prompt, img2img=img2img)
+        seed, prompt = await message_parse(last_prompt)
+        denoise = img2img_denoising_strength if img2img else None
         weights, prompt_clean = parse_lora_weights(prompt)
 
         if has_dynamic_prompt_syntax(prompt_clean) and not api_service.dynamic_prompts_available():
             logging.info("[dynamic_prompts] Запрос к Dynamic prompts, а расширение не установлено.")
 
         if img2img:
-            denoise = denoise if denoise is not None else img2img_denoising_strength
             size = img2img_func.round_size(source['width'], source['height'])
         else:
             size = None
@@ -346,7 +339,7 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
     if results and isinstance(results[0], dict) and "images" in results[0] and "error" not in results[0]:
         logging.info(f"[gen] Завершено успешно. Отправка {len(results[0]['images'])} изображений: user={user_id}")
         base_seed = api_service.get_image_seed(results[0]['images'][0])
-        await db_service.db_set_last_prompt(user_id, f"{prefix}{base_seed}&{prompt}")
+        await db_service.db_set_last_prompt(user_id, f"{base_seed}&{prompt}")
         if not img2img:
             img2img_func.clear_source(user_id)
         try:
@@ -354,8 +347,6 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
         except Exception:
             pass
 
-        # Лимит caption фото/альбома — 1024 символа. Если промпт не влезает —
-        # в caption заглушка, промпт отдельным сообщением.
         seed_line = f"\n<b>Base seed: </b><code>{base_seed}</code>"
         full_caption = f"<b>Positive prompt:</b>\n<code>{prompt_clean}</code>\n\n" + tech
         if len(_strip_tags(full_caption)) + len(_strip_tags(seed_line)) <= 1024:
@@ -440,27 +431,19 @@ async def restarting_sd(message):
             break
         await asyncio.sleep(1)
 
-async def message_parse(message, img2img=False):
-    """Разбор строки: [denoise:] [seed&] prompt.
-    Префикс denoise (0-10) действует в img2img всегда, в txt2img — только если есть '&'.
-    Возвращает (seed:int, prompt, denoise|None, prefix:str)."""
-    denoise = None
-    prefix = ""
+async def message_parse(message):
+    """Разбор строки: [seed&] prompt. Возвращает (seed:int, prompt).
+    Ведущий legacy-префикс denoise N: отбрасывается (больше не используется)."""
     text = message
-    m = re.match(r'^\s*(\d+(?:[.,]\d+)?)\s*:\s*(.*)$', message, re.S)
+    m = re.match(r'^\s*\d+(?:[.,]\d+)?\s*:\s*(.*)$', text, re.S)
     if m:
-        val = float(m.group(1).replace(',', '.'))
-        rest = m.group(2)
-        if 0 <= val <= 10 and (img2img or '&' in rest):
-            denoise = val / 10
-            prefix = f"{val:g}:"
-            text = rest
+        text = m.group(1)
     if '&' in text:
         seed_part, _, prompt = text.partition('&')
         seed_part = seed_part.strip()
         if seed_part.lstrip('-').isdigit():
-            return int(seed_part), prompt, denoise, prefix
-    return -1, text, denoise, prefix
+            return int(seed_part), prompt
+    return -1, text
 
 # Детект синтаксиса dynamic prompts: хотя бы одна парная группа {…|…} без вложенных скобок.
 # Одиночные } и неохватывающие { } игнорируются. Wildcards не детектим.

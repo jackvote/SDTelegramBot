@@ -24,7 +24,7 @@ from states.all_states import SDStates
 from utils import img2img_func
 from utils.db_services import db_service
 from utils.misc_func import change_style_db, change_lora_db, send_photo, change_model_callback, restarting_sd, \
-    is_sd_launched, clear_old_menu, message_parse
+    is_sd_launched, clear_old_menu, message_parse, generation_busy
 from utils.notifier import admin_notify
 from utils.waiting_bar import waiting_bar
 
@@ -48,6 +48,9 @@ async def _sd_unavailable(callback, what: str):
 
 @dp.message_handler(state=SDStates.enter_prompt, content_types=types.ContentTypes.TEXT)
 async def entered_prompt_handler(message: types.Message):
+    if generation_busy():
+        await message.answer("⏳ Идёт генерация, дождитесь завершения и повторите запрос.")
+        return
     prompt = message['text']
     uid = message.from_user.id
     img2img_func.clear_source(uid)
@@ -65,11 +68,11 @@ async def _repeat(callback, with_seed):
     uid = callback.from_user.id
     stored = await db_service.db_get_sd_setting(uid, 'sd_last_prompt') or ""
     source = img2img_func.get_source(uid)
-    seed, prompt, denoise, prefix = await message_parse(stored, img2img=bool(source))
+    seed, prompt = await message_parse(stored)
     if with_seed and seed != -1:
-        text = prefix + f"{seed}&" + prompt
+        text = f"{seed}&{prompt}"
     else:
-        text = prefix + prompt
+        text = prompt
     try:
         await callback.bot.delete_message(callback.message.chat.id, callback.message.message_id)
     except Exception:
