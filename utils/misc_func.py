@@ -325,7 +325,9 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
             target=generate_image_callback,
             args=(user_id, reform_lora + prompt_clean, seed, results, init_b64, denoise, size))
         thread_generate_image.start()
-        header = "🎨 Ваша генерация (img2img)" if img2img else "🎨 Ваша генерация"
+        expected = i2['batch'] if img2img else db_result[9]
+        mode_name = "img2img" if img2img else "txt2img"
+        header = f"🎨 Ваша генерация: {mode_name} ({expected})"
         chat_id, message_id = await progress_bar(message.chat.id, thread_generate_image, header=header)
         thread_generate_image.join()
     finally:
@@ -363,6 +365,7 @@ async def send_photo(message, user_id, last_prompt, response_list=None, with_see
         await db_service.db_set_last_prompt(user_id, f"{base_seed}&{prompt}")
         if img2img:
             await db_service.db_set_img2img(user_id, 'last_prompt', prompt_clean)
+            await db_service.db_set_img2img(user_id, 'last_seed', str(base_seed))
             await db_service.db_set_img2img_source(user_id, source)
         else:
             await db_service.db_set_text(user_id, 'sd_txt2img_prompt', prompt_clean)

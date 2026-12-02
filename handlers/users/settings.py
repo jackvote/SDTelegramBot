@@ -14,6 +14,7 @@ from aiogram.dispatcher import FSMContext
 from aiogram.dispatcher.filters import Text
 from aiogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils import markdown
+from aiogram.utils.exceptions import MessageNotModified
 
 import logging
 import settings.string_variables as str_var
@@ -27,7 +28,6 @@ from utils.db_services import db_service
 from utils.misc_func import check_sd_path, restart_sd, is_sd_launched
 
 callback_data = None
-_prompts_msgs = {}
 
 async def _mode(state):
     sd = await state.get_data()
@@ -43,6 +43,24 @@ async def _save(state, uid, key, value):
         col = {'sampler': 'sd_sampler', 'steps': 'sd_steps', 'cfg': 'sd_cfg_scale',
                'n_prompt': 'sd_n_prompt', 'batch': 'sd_batch_count'}[key]
         await db_service.db_set_sd_settings(uid, col, value)
+
+def _truncate_words(text, limit):
+    if limit <= 0:
+        return '…'
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    sp = cut.rfind(' ')
+    if sp > 0:
+        cut = cut[:sp]
+    return cut.rstrip() + '…'
+
+def _last_seed(last_prompt):
+    if '&' in last_prompt:
+        part = last_prompt.split('&')[0].strip()
+        if part.lstrip('-').isdigit():
+            return part
+    return '—'
 
 @dp.message_handler(commands=["settings"], state=SDStates.enter_prompt)
 async def settings_command_handler(message: Message):
@@ -98,8 +116,15 @@ async def hr_settings_handler(callback: types.CallbackQuery):
 
 @dp.callback_query_handler(state=SDStates.settings, text='current_settings')
 async def current_settings(callback: types.CallbackQuery):
-    db_result = await db_service.db_get_sd_settings(callback.from_user.id)
-    current_model = markdown.hbold("Model: ") + markdown.hitalic(db_result[1])
+    uid = callback.from_user.id
+    db_result = await db_service.db_get_sd_settings(uid)
+    last_prompt = await db_service.db_get_sd_setting(uid, 'sd_last_prompt') or ""
+    seed = _last_seed(last_prompt)
+    last_mode_img2img = bool(await db_service.db_get_img2img_source(uid))
+    txt2img_seed = seed if not last_mode_img2img else '—'
+    img2img_seed = seed if last_mode_img2img else '—'
+
+    current_model = markdown.hbold("\nModel: ") + markdown.hitalic(db_result[1])
     current_style = markdown.hbold("\nStyle:\n") + markdown.hitalic(db_result[2].replace('&', ', ')) if db_result[2] != '' else ""
     current_lora = markdown.hbold("\nLoRa:\n") + markdown.hitalic(db_result[3].replace('&', ', ')) if db_result[3] != '' else ""
     current_n_prompt = markdown.hbold("\nNegative Prompt:\n") + markdown.hitalic(db_result[4])
@@ -108,62 +133,60 @@ async def current_settings(callback: types.CallbackQuery):
     current_wh = markdown.hbold("\nWidth x Height: ") + markdown.hitalic(db_result[7])
     current_cfg_scale = markdown.hbold("\nCFG Scale: ") + markdown.hitalic(db_result[8])
     current_batch_count = markdown.hbold("\nBatch count: ") + markdown.hitalic(db_result[9])
-    current_settings = current_model + current_style + current_lora + current_n_prompt + current_sampler + \
-                       current_steps + current_wh + current_cfg_scale + current_batch_count
-    hires_settings = markdown.hbold("\nHires: ") + markdown.hitalic("Включен" if db_result[10] == 1 else "Отключен") + \
-                     markdown.hbold("\nHires Upscaler: ") + markdown.hitalic(db_result[11]) + \
-                     markdown.hbold("\nHires Steps: ") + markdown.hitalic(db_result[12]) + \
-                     markdown.hbold("\nHires Denoising Strength: ") + markdown.hitalic(db_result[13]) + \
-                     markdown.hbold("\nHires Upscale by: ") + markdown.hitalic(db_result[14])
+    current_seed = markdown.hbold("\nSeed: ") + markdown.hitalic(txt2img_seed)
 
-    i2 = await db_service.db_get_img2img(callback.from_user.id)
+    txt2img_block = (markdown.hbold("--- Txt2img ---") + current_model + current_style + current_lora +
+                     current_n_prompt + current_sampler + current_steps + current_wh +
+                     current_cfg_scale + current_batch_count + current_seed)
+
+    hires_settings = ""
+    if db_result[10] == 1:
+        hires_settings = (markdown.hbold("\nHires: ") + markdown.hitalic("Включен") +
+                         markdown.hbold("\nHires Upscaler: ") + markdown.hitalic(db_result[11]) +
+                         markdown.hbold("\nHires Steps: ") + markdown.hitalic(db_result[12]) +
+                         markdown.hbold("\nHires Denoising Strength: ") + markdown.hitalic(db_result[13]) +
+                         markdown.hbold("\nHires Upscale by: ") + markdown.hitalic(db_result[14]))
+
+    i2 = await db_service.db_get_img2img(uid)
     img2img_block = (markdown.hbold("\n\n--- Img2img ---") +
                      markdown.hbold("\nSampler: ") + markdown.hitalic(i2['sampler']) +
                      markdown.hbold("\nSteps: ") + markdown.hitalic(i2['steps']) +
                      markdown.hbold("\nCFG Scale: ") + markdown.hitalic(i2['cfg']) +
                      markdown.hbold("\nBatch count: ") + markdown.hitalic(i2['batch']) +
-                     markdown.hbold("\nDenoise: ") + markdown.hitalic(i2['denoise']))
+                     markdown.hbold("\nDenoise: ") + markdown.hitalic(i2['denoise']) +
+                     markdown.hbold("\nSeed: ") + markdown.hitalic(img2img_seed))
 
-    kb = settings_menu_for(str(callback.from_user.id) in ADMINS)
-    full = current_settings
-    if db_result[10] == 1:
-        full += hires_settings
-    full += img2img_block
-    await callback.message.edit_text(full, reply_markup=kb)
+    kb = settings_menu_for(str(uid) in ADMINS)
+    full = txt2img_block + hires_settings + img2img_block
+    try:
+        await callback.message.edit_text(full, reply_markup=kb)
+    except MessageNotModified:
+        pass  # Содержимое не изменилось, игнорируем
 
 @dp.callback_query_handler(state=SDStates.settings, text='show_prompts')
 async def show_prompts_handler(callback: types.CallbackQuery):
     uid = callback.from_user.id
     t = await db_service.db_get_sd_setting(uid, 'sd_txt2img_prompt') or ''
     ip = (await db_service.db_get_img2img(uid)).get('last_prompt') or ''
-    messages = []
-    for title, body in (("📄 Txt2img промпт:", t), ("📄 Img2img промпт:", ip)):
-        if not body:
-            messages.append(f"{title} нет")
-        elif len(body) <= 3500:
-            messages.append(f"{title}\n<code>{body}</code>")
+    t_show = t if t else 'нет'
+    ip_show = ip if ip else 'нет'
+    full = (f"📄 Txt2img промпт:\n<code>{t_show}</code>\n\n"
+            f"📄 Img2img промпт:\n<code>{ip_show}</code>")
+    if len(full) > 4000 and t and ip:
+        overhead = len(full) - len(t_show) - len(ip_show)
+        avail = 4000 - overhead
+        if len(t_show) >= len(ip_show):
+            t_show = _truncate_words(t_show, avail - len(ip_show))
         else:
-            messages.append(title)
-            for i in range(0, len(body), 3500):
-                messages.append(f"<code>{body[i:i + 3500]}</code>")
-    ids = []
-    for idx, text in enumerate(messages):
-        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Скрыть", callback_data='hide_prompts')]]) \
-            if idx == len(messages) - 1 else None
-        m = await callback.message.answer(text, reply_markup=kb)
-        ids.append(m.message_id)
-    _prompts_msgs[uid] = ids
-    await callback.answer()
-
-@dp.callback_query_handler(state=SDStates.settings, text='hide_prompts')
-async def hide_prompts_handler(callback: types.CallbackQuery):
-    uid = callback.from_user.id
-    for mid in _prompts_msgs.pop(uid, []):
-        try:
-            await callback.bot.delete_message(callback.message.chat.id, mid)
-        except Exception:
-            pass
-    await callback.answer()
+            ip_show = _truncate_words(ip_show, avail - len(t_show))
+        full = (f"📄 Txt2img промпт:\n<code>{t_show}</code>\n\n"
+                f"📄 Img2img промпт:\n<code>{ip_show}</code>")
+    kb = settings_menu_for(str(uid) in ADMINS)
+    await callback.message.edit_text(full, reply_markup=kb)
+    try:
+        await callback.message.edit_text(full, reply_markup=kb)
+    except MessageNotModified:
+        pass
 
 @dp.callback_query_handler(state=SDStates.settings, text='reset_settings')
 async def reset_settings_handler(callback: types.CallbackQuery):
@@ -223,6 +246,16 @@ async def change_sampler_handler(callback: types.CallbackQuery, state: FSMContex
         await callback.message.edit_text(f'<b>Sampler "{action}" задан</b>', reply_markup=await _gen_menu(state))
         await SDStates.gen_settings.set()
 
+@dp.callback_query_handler(state=SDStates.gen_settings, text='steps')
+async def steps_button_handler(callback: types.CallbackQuery, state: FSMContext):
+    global callback_data
+    callback_data = callback
+    mode = await _mode(state)
+    cur = (await db_service.db_get_img2img(callback.from_user.id))['steps'] if mode == 'img2img' \
+        else await db_service.db_get_sd_setting(callback.from_user.id, 'sd_steps')
+    await callback.message.edit_text(f"<b>Текущий Steps:</b>\n <i>{cur}</i>\n✏️ Введи количество шагов", reply_markup=inline_cancel)
+    await SDStates.settings_set_steps.set()
+
 @dp.message_handler(state=SDStates.settings_set_steps, content_types=types.ContentTypes.TEXT)
 async def steps_message_handler(message: types.Message, state: FSMContext):
     if message.text.isdigit():
@@ -272,6 +305,16 @@ async def batch_message_handler(message: types.Message, state: FSMContext):
         await SDStates.gen_settings.set()
     else:
         await message.answer("Batch count должен быть от 1 до 8", reply_markup=inline_cancel)
+
+@dp.callback_query_handler(state=SDStates.gen_settings, text='negative_prompt')
+async def nprompt_button_handler(callback: types.CallbackQuery, state: FSMContext):
+    global callback_data
+    callback_data = callback
+    mode = await _mode(state)
+    cur = (await db_service.db_get_img2img(callback.from_user.id))['n_prompt'] if mode == 'img2img' \
+        else await db_service.db_get_sd_setting(callback.from_user.id, 'sd_n_prompt')
+    await callback.message.edit_text(f"<b>Текущий Negative Prompt:</b>\n<code>{cur}</code>\n✏️ Напиши Negative prompt", reply_markup=inline_cancel)
+    await SDStates.settings_set_n_prompt.set()
 
 @dp.message_handler(state=SDStates.settings_set_n_prompt, content_types=types.ContentTypes.TEXT)
 async def nprompt_message_handler(message: types.Message, state: FSMContext):
