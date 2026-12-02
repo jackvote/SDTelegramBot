@@ -94,30 +94,6 @@ async def _repeat(callback, with_seed):
     else:
         await callback.message.answer("✏️ Введите Prompt", reply_markup=main_menu)
 
-async def _repeat(callback, with_seed):
-    uid = callback.from_user.id
-    stored = await db_service.db_get_sd_setting(uid, 'sd_last_prompt') or ""
-    source = img2img_func.get_source(uid)
-    seed, prompt = await message_parse(stored)
-    if with_seed and seed != -1:
-        text = f"{seed}&{prompt}"
-    else:
-        text = prompt
-    try:
-        await callback.bot.delete_message(callback.message.chat.id, callback.message.message_id)
-    except Exception:
-        pass
-    await clear_old_menu(callback.bot, callback.message.chat.id, uid)
-    if prompt != "":
-        if is_sd_launched():
-            await send_photo(callback.message, uid, text, response_list, img2img=bool(source))
-        else:
-            await restarting_sd(callback)
-            await asyncio.sleep(2)
-            await send_photo(callback.message, uid, text, response_list, img2img=bool(source))
-    else:
-        await callback.message.answer("✏️ Введите Prompt", reply_markup=main_menu)
-
 @dp.callback_query_handler(state=SDStates.enter_prompt, text='repeat')
 async def repeat_handler(callback: types.CallbackQuery):
     await _repeat(callback, with_seed=False)
