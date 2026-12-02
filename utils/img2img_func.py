@@ -32,8 +32,9 @@ def get_source(user_id):
 def clear_source(user_id):
     _sources.pop(user_id, None)
 
-def set_pending(user_id, top, fit, caption):
-    _pending[user_id] = {'top': top, 'fit': fit, 'caption': caption}
+def set_pending(user_id, top, fit, caption, forwarded=False, msg_id=None):
+    _pending[user_id] = {'top': top, 'fit': fit, 'caption': caption,
+                         'forwarded': forwarded, 'msg_id': msg_id}
 
 def get_pending(user_id):
     return _pending.get(user_id)
