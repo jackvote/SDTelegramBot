@@ -135,7 +135,7 @@ async def current_settings(callback: types.CallbackQuery):
     current_batch_count = markdown.hbold("\nBatch count: ") + markdown.hitalic(db_result[9])
     current_seed = markdown.hbold("\nSeed: ") + markdown.hitalic(txt2img_seed)
 
-    txt2img_block = (markdown.hbold("--- Txt2img ---") + current_model + current_style + current_lora +
+    txt2img_block = (markdown.hbold(str_var.txt2img_header) + current_model + current_style + current_lora +
                      current_n_prompt + current_sampler + current_steps + current_wh +
                      current_cfg_scale + current_batch_count + current_seed)
 
@@ -148,7 +148,7 @@ async def current_settings(callback: types.CallbackQuery):
                          markdown.hbold("\nHires Upscale by: ") + markdown.hitalic(db_result[14]))
 
     i2 = await db_service.db_get_img2img(uid)
-    img2img_block = (markdown.hbold("\n\n--- Img2img ---") +
+    img2img_block = (markdown.hbold("\n\n" + str_var.img2img_header) +
                      markdown.hbold("\nSampler: ") + markdown.hitalic(i2['sampler']) +
                      markdown.hbold("\nSteps: ") + markdown.hitalic(i2['steps']) +
                      markdown.hbold("\nCFG Scale: ") + markdown.hitalic(i2['cfg']) +
@@ -168,10 +168,10 @@ async def show_prompts_handler(callback: types.CallbackQuery):
     uid = callback.from_user.id
     t = await db_service.db_get_sd_setting(uid, 'sd_txt2img_prompt') or ''
     ip = (await db_service.db_get_img2img(uid)).get('last_prompt') or ''
-    t_show = t if t else 'нет'
-    ip_show = ip if ip else 'нет'
-    full = (f"📄 Txt2img промпт:\n<code>{t_show}</code>\n\n"
-            f"📄 Img2img промпт:\n<code>{ip_show}</code>")
+    t_show = t if t else str_var.no_prompt
+    ip_show = ip if ip else str_var.no_prompt
+    full = (f"{str_var.txt2img_prompt_label}\n<code>{t_show}</code>\n\n"
+            f"{str_var.img2img_prompt_label}\n<code>{ip_show}</code>")
     if len(full) > 4000 and t and ip:
         overhead = len(full) - len(t_show) - len(ip_show)
         avail = 4000 - overhead
@@ -179,8 +179,8 @@ async def show_prompts_handler(callback: types.CallbackQuery):
             t_show = _truncate_words(t_show, avail - len(ip_show))
         else:
             ip_show = _truncate_words(ip_show, avail - len(t_show))
-        full = (f"📄 Txt2img промпт:\n<code>{t_show}</code>\n\n"
-                f"📄 Img2img промпт:\n<code>{ip_show}</code>")
+        full = (f"{str_var.txt2img_prompt_label}\n<code>{t_show}</code>\n\n"
+                f"{str_var.img2img_prompt_label}\n<code>{ip_show}</code>")
     kb = settings_menu_for(str(uid) in ADMINS)
     await callback.message.edit_text(full, reply_markup=kb)
     try:

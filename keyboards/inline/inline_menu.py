@@ -48,11 +48,11 @@ settings_menu = InlineKeyboardMarkup(
     inline_keyboard=[
         [
             InlineKeyboardButton(text=str_var.current_settings, callback_data='current_settings'),
-            InlineKeyboardButton(text="📄 Промпты", callback_data='show_prompts'),
+            InlineKeyboardButton(text=str_var.prompts, callback_data='show_prompts'),
         ],
         [
-            InlineKeyboardButton(text="Txt2img", callback_data='gen_txt2img'),
-            InlineKeyboardButton(text="Img2img", callback_data='gen_img2img'),
+            InlineKeyboardButton(text=str_var.txt2img, callback_data='gen_txt2img'),
+            InlineKeyboardButton(text=str_var.img2img, callback_data='gen_img2img'),
         ],
         [
             InlineKeyboardButton(text=str_var.hr_settings, callback_data='hr_settings'),
@@ -74,7 +74,7 @@ img2img_settings_menu = InlineKeyboardMarkup(
         [
             InlineKeyboardButton(text=str_var.cfg_scale, callback_data='cfg_scale'),
             InlineKeyboardButton(text=str_var.batch_count, callback_data='batch_count'),
-            InlineKeyboardButton(text="Denoise", callback_data='img2img_denoise'),
+            InlineKeyboardButton(text=str_var.denoise, callback_data='img2img_denoise'),
         ],
         [
             InlineKeyboardButton(text=str_var.cancel, callback_data='cancel'),

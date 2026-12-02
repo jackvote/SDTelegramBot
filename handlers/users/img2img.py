@@ -12,6 +12,7 @@ import logging
 from aiogram import types
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
+import settings.string_variables as str_var
 from loader import dp
 from settings.sd_config import img2img_max_mb
 from states.all_states import SDStates
@@ -54,11 +55,11 @@ async def _show_prompt_dialog(message, user_id, source):
         text += "\nВведите промпт для обработки."
     btns = []
     if caption:
-        btns.append(InlineKeyboardButton(text="Подпись", callback_data='img2img_use_caption'))
+        btns.append(InlineKeyboardButton(text=str_var.use_caption, callback_data='img2img_use_caption'))
     if stored_clean:
-        btns.append(InlineKeyboardButton(text="Промпт", callback_data='img2img_use_prompt'))
+        btns.append(InlineKeyboardButton(text=str_var.use_prompt, callback_data='img2img_use_prompt'))
     rows = [btns] if btns else []
-    rows.append([InlineKeyboardButton(text="Отмена", callback_data='img2img_cancel')])
+    rows.append([InlineKeyboardButton(text=str_var.cancel, callback_data='img2img_cancel')])
     await Img2ImgStates.wait_prompt.set()
     msg = await message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     img2img_func.set_ask_msg(user_id, msg.message_id)
