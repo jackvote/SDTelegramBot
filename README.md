@@ -32,17 +32,11 @@ Stable Diffusion Local Telegram Bot
 5. Запустить файл "start_bot.bat"
 6. Если всё сделано правильно, то в Телеграм придет сообщение "Бот Запущен", тем ID, которые были указаны в env
 
-<img width="435" height="1076" alt="image" src="https://github.com/user-attachments/assets/857028de-cd82-42ea-85a7-aa63ea0e3437" />
-
-<img width="413" height="540" alt="image" src="https://github.com/user-attachments/assets/a5988a63-0385-42c6-97cd-16dc707e2451" />
-
-<img width="480" height="553" alt="image" src="https://github.com/user-attachments/assets/995e81c9-e0e5-4ab3-b865-8ff53f643197" />
+<img width="435" height="1076" alt="image" src="https://github.com/user-attachments/assets/857028de-cd82-42ea-85a7-aa63ea0e3437" />  <img width="480" height="553" alt="image" src="https://github.com/user-attachments/assets/995e81c9-e0e5-4ab3-b865-8ff53f643197" />
 
 <img width="404" height="405" alt="image" src="https://github.com/user-attachments/assets/2f5329fc-46f3-4d50-9d7f-3bcc994ecf48" />
 
-<img width="527" height="190" alt="image" src="https://github.com/user-attachments/assets/777041c3-d91c-4f6d-bb60-02d9adcd14b5" />
-
-<img width="517" height="735" alt="image" src="https://github.com/user-attachments/assets/3b2cb35b-8987-4277-9e70-62fe7545ddb6" />
+<img width="527" height="190" alt="image" src="https://github.com/user-attachments/assets/777041c3-d91c-4f6d-bb60-02d9adcd14b5" />  <img width="517" height="735" alt="image" src="https://github.com/user-attachments/assets/3b2cb35b-8987-4277-9e70-62fe7545ddb6" />
 
 ## Список нововведений в форке
 
