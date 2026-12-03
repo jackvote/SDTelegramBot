@@ -142,8 +142,8 @@ async def db_get_img2img_source(tg_id: int):
     if raw:
         try:
             return json.loads(raw)
-        except Exception:
-            pass
+        except Exception as e:
+            logging.warning(f"[db] sd_img2img_id: невалидный JSON для user={tg_id}: {e}")
     return None
 
 async def db_set_img2img_source(tg_id: int, entry):

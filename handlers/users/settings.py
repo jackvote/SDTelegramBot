@@ -45,15 +45,15 @@ async def _save(state, uid, key, value):
         await db_service.db_set_sd_settings(uid, col, value)
 
 def _truncate_words(text, limit):
-    if limit <= 0:
-        return '…'
+    if limit <= 5:
+        return '...'
     if len(text) <= limit:
         return text
     cut = text[:limit]
     sp = cut.rfind(' ')
     if sp > 0:
         cut = cut[:sp]
-    return cut.rstrip() + '…'
+    return cut.rstrip() + '...'
 
 def _last_seed(last_prompt):
     if '&' in last_prompt:
@@ -133,11 +133,11 @@ async def current_settings(callback: types.CallbackQuery):
     current_wh = markdown.hbold("\nWidth x Height: ") + markdown.hitalic(db_result[7])
     current_cfg_scale = markdown.hbold("\nCFG Scale: ") + markdown.hitalic(db_result[8])
     current_batch_count = markdown.hbold("\nBatch count: ") + markdown.hitalic(db_result[9])
-    current_seed = markdown.hbold("\nSeed: ") + markdown.hitalic(txt2img_seed)
+    txt2img_seed_line = (markdown.hbold("\nSeed: ") + markdown.hitalic(txt2img_seed)) if txt2img_seed != '—' else ""
 
     txt2img_block = (markdown.hbold(str_var.txt2img_header) + current_model + current_style + current_lora +
                      current_n_prompt + current_sampler + current_steps + current_wh +
-                     current_cfg_scale + current_batch_count + current_seed)
+                     current_cfg_scale + current_batch_count + txt2img_seed_line)
 
     hires_settings = ""
     if db_result[10] == 1:
@@ -153,8 +153,8 @@ async def current_settings(callback: types.CallbackQuery):
                      markdown.hbold("\nSteps: ") + markdown.hitalic(i2['steps']) +
                      markdown.hbold("\nCFG Scale: ") + markdown.hitalic(i2['cfg']) +
                      markdown.hbold("\nBatch count: ") + markdown.hitalic(i2['batch']) +
-                     markdown.hbold("\nDenoise: ") + markdown.hitalic(i2['denoise']) +
-                     markdown.hbold("\nSeed: ") + markdown.hitalic(img2img_seed))
+                     markdown.hbold("\nDenoise strength: ") + markdown.hitalic(i2['denoise']) +
+                     ((markdown.hbold("\nSeed: ") + markdown.hitalic(img2img_seed)) if img2img_seed != '—' else ""))
 
     kb = settings_menu_for(str(uid) in ADMINS)
     full = txt2img_block + hires_settings + img2img_block
@@ -182,7 +182,6 @@ async def show_prompts_handler(callback: types.CallbackQuery):
         full = (f"{str_var.txt2img_prompt_label}\n<code>{t_show}</code>\n\n"
                 f"{str_var.img2img_prompt_label}\n<code>{ip_show}</code>")
     kb = settings_menu_for(str(uid) in ADMINS)
-    await callback.message.edit_text(full, reply_markup=kb)
     try:
         await callback.message.edit_text(full, reply_markup=kb)
     except MessageNotModified:

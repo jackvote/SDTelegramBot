@@ -9,6 +9,7 @@ SDTelegramBot
 import asyncio
 import logging
 import threading
+import re
 
 from aiogram import types
 from aiogram.dispatcher import FSMContext
@@ -52,11 +53,34 @@ async def entered_prompt_handler(message: types.Message):
         return
     prompt = message['text']
     uid = message.from_user.id
+
+    m = re.match(r'^\s*img2img\s*:\s*(.*)$', prompt, re.S | re.I)
+    if m:
+        body = m.group(1).strip()
+        if not body:
+            await message.answer("✏️ Введите промпт после img2img:")
+            return
+        source = img2img_func.get_source(uid)
+        saved = await db_service.db_get_img2img_source(uid)
+        if not source and not saved:
+            await message.answer("🖼 Нет исходного изображения. Загрузите картинку для режима img2img.")
+            return
+        await db_service.db_set_last_prompt(uid, body)
+        await clear_old_menu(message.bot, message.chat.id, uid)
+        await message.bot.delete_message(message.chat.id, message.message_id)
+        if is_sd_launched():
+            await send_photo(message, uid, body, response_list, img2img=True)
+        else:
+            await restarting_sd(message)
+            await asyncio.sleep(2)
+            await send_photo(message, uid, body, response_list, img2img=True)
+        return
+
     img2img_func.clear_source(uid)
     await db_service.db_clear_img2img_source(uid)
     await db_service.db_set_last_prompt(uid, prompt)
-    await message.bot.delete_message(message.chat.id, message.message_id)
     await clear_old_menu(message.bot, message.chat.id, uid)
+    await message.bot.delete_message(message.chat.id, message.message_id)
     if is_sd_launched():
         await send_photo(message, uid, prompt, response_list)
     else:
